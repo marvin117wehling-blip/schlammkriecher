@@ -32,7 +32,7 @@ function advance(dt) {
   if (n === 16) acc = 0;
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
-  world.spray(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); showGas(car.input.gas);
+  world.spray(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
   if ((hudT += dt) > 0.1) { hudT = 0; hud(car); }
 }
 const render = () => renderer.render(world.scene, world.camera);
@@ -54,11 +54,11 @@ async function boot() {
     fail = 'Beim Start ist ein Fehler aufgetreten. Bitte die Seite neu laden.';
     mud = new MudField(1, 2);
     world = createWorld(mud);
-    car = new Vehicle(mud, world.obstacles);
+    car = new Vehicle(mud, world.obstacles, world.anchors);
     initUI({ car, mud, models: world.models });
   } catch (e) { $('msg').textContent = fail; throw e; }
 
-  document.addEventListener('visibilitychange', () => { release(); lastT = 0; });
+  document.addEventListener('visibilitychange', () => { release(); car.winch.detach(); hud(car); lastT = 0; });
   // Nur vormerken: Größe direkt vor dem nächsten Bild ändern, sonst blitzt die Fläche leer auf
   new ResizeObserver(() => { sizeDirty = true; }).observe($('view'));
   resize(); snapCam(car); hud(car);
