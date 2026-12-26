@@ -1,0 +1,270 @@
+/* =====================================================================
+   Fahrphysik – komplett ohne Three.js: Federung, Radlast, Schlupf,
+   Sperre, Low-Range, Bodenfreiheit.
+   ===================================================================== */
+import { TUNE, CARS, LOW_RATIO, G, clamp, lerp, smooth } from './config.js';
+import { CELL, MUD_X0, MUD_Z0, hardHeight } from './mudpatch.js';
+
+/* ---------- Starrkörper + Raycast-Federung + Reifen ---------- */
+export class Vehicle {
+  constructor(mud, obstacles) {
+    this.mud = mud; this.obst = obstacles || [];
+    this.p = [0, 1, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
+    this.m = new Float64Array(9);
+    this.input = { gas: 0, brake: 0, steer: 0 };
+    this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
+    this.setCar('starter'); this.place(0, -9, 0);
+  }
+  setCar(key) {
+    const s = this.spec = CARS[key]; this.key = key;
+    if (!s.canLock) this.drive = 0;
+    if (!s.canLow) this.low = false;
+    const zf = s.wheelBase * (1 - s.frontShare), zr = zf - s.wheelBase, [w, l, h] = s.size;
+    this.I = [s.mass * (h * h + l * l) / 13, s.mass * (w * w + l * l) / 12, s.mass * (h * h + w * w) / 11];
+    this.wheelI = 0.055 * s.mass * s.R * s.R / 2.6;
+    this.wheels = [];
+    for (let n = 0; n < 4; n++) {
+      const front = n < 2, left = n % 2 === 0;
+      const load = s.mass * G * (front ? s.frontShare : 1 - s.frontShare) / 2, k = s.k[front ? 0 : 1], sag = load / k;
+      const ay = 0.06, stat = ay + s.comH - s.R;
+      this.wheels.push({ front, left, ax: (left ? 1 : -1) * s.track / 2, ay, az: front ? zf : zr, k, c: s.c[front ? 0 : 1],
+        rest: stat + sag, minLen: Math.max(0.02, stat + sag - s.travel), load,
+        len: stat, comp: sag, om: 0, rot: 0, dx: 0, dy: 0, gf: null, N: load, steer: 0,
+        slipV: 0, sink: 0, mud: 0, clog: 0, spray: 0, wx: 0, wy: 0, wz: 0, gy: 0, fx: 0, fz: 1 });
+    }
+    // Unterboden (15), Stoßfänger (4) und Dach (4)
+    this.pts = [];
+    const yb = -s.comH + s.clear, hw = s.track / 2 - s.W / 2 - 0.08;
+    for (let a = 0; a < 5; a++) for (let b = -1; b <= 1; b++) this.pts.push({ x: b * hw, y: yb, z: lerp(zr + 0.1, zf - 0.05, a / 4), belly: true });
+    for (const e of [-1, 1]) for (const b of [-1, 1]) {
+      this.pts.push({ x: b * (w / 2 - 0.1), y: yb + 0.12, z: e > 0 ? zf + s.R + 0.33 : zr - s.R - 0.25, belly: false });
+      this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false });
+    }
+    this.steer = 0; this.rev = 0; this.revT = 0; this.belly = 0; this.bellyLoad = 0; this.stuckT = 0; this.state = 0; this.slip = 0; this.sink = 0; this.speed = 0;
+  }
+  surface(x, z) { return hardHeight(x, z) + this.mud.thickness(x, z); }
+  place(x, z, yaw) {
+    const s = this.spec; let top = -9;
+    for (const w of this.wheels) {
+      const cx = x + w.ax * Math.cos(yaw) + w.az * Math.sin(yaw), cz = z - w.ax * Math.sin(yaw) + w.az * Math.cos(yaw);
+      top = Math.max(top, this.surface(cx, cz)); w.om = w.dx = w.dy = w.slipV = 0; w.gf = null;
+    }
+    this.p = [x, top + s.comH + 0.04, z]; this.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
+    this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0;
+    this.updateMatrix();
+  }
+  yaw() { return Math.atan2(this.m[2], this.m[8]); }
+  updateMatrix() {
+    const [x, y, z, w] = this.q, m = this.m;
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - z * w); m[2] = 2 * (x * z + y * w);
+    m[3] = 2 * (x * y + z * w); m[4] = 1 - 2 * (x * x + z * z); m[5] = 2 * (y * z - x * w);
+    m[6] = 2 * (x * z - y * w); m[7] = 2 * (y * z + x * w); m[8] = 1 - 2 * (x * x + y * y);
+  }
+  force(fx, fy, fz, rx, ry, rz) {
+    this.F[0] += fx; this.F[1] += fy; this.F[2] += fz;
+    this.T[0] += ry * fz - rz * fy; this.T[1] += rz * fx - rx * fz; this.T[2] += rx * fy - ry * fx;
+  }
+
+  step(dt) {
+    const s = this.spec, m = this.m, p = this.p, v = this.v, W = this.w, mud = this.mud, inp = this.input;
+    this.F = [0, -s.mass * G, 0]; this.T = [0, 0, 0];
+    const ux = m[1], uy = m[4], uz = m[7];
+    const vf = v[0] * m[2] + v[1] * m[5] + v[2] * m[8];
+    this.speed = vf;
+
+    /* --- Lenkung: träge, bei Tempo weniger Einschlag --- */
+    const stMax = s.steer / (1 + 0.05 * vf * vf * 0.35), want = inp.steer * stMax, rate = (inp.steer ? 1.3 : 2.2) * dt;
+    this.steer += clamp(want - this.steer, -rate, rate);
+
+    /* --- Bremse / Rückwärts: erst anhalten, dann nach kurzer Pause rückwärts --- */
+    let brake = 0, thr = inp.gas;
+    if (inp.brake) {
+      if (this.rev > 0 || vf < 0.25) { this.revT += dt; } else this.revT = 0;
+      if (this.revT > 0.3) this.rev = Math.min(0.5, Math.max(0.12, this.rev + dt * 0.35)); else brake = 1;
+      thr = 0;
+    } else {
+      this.rev = 0; this.revT = 0;
+      if (thr > 0 && vf < -0.4) brake = 0.6;
+      if (thr < 0.02 && vf < 0.2) brake = 0.7;                // hält am Hang von selbst
+    }
+    const dirDrive = this.rev > 0 ? -1 : 1, cmd = this.rev > 0 ? this.rev : thr;
+
+    /* --- Antrieb: Pedal gibt Drehmoment UND Zieldrehzahl vor --- */
+    const ws = this.wheels, awd = this.drive > 0, driven = awd ? [0, 1, 2, 3] : s.canLock ? [2, 3] : [0, 1];
+    const ratio = this.low ? LOW_RATIO : 1, omMax = s.vmax / s.R / ratio;
+    let omC = 0; for (const i of driven) omC += ws[i].om; omC /= driven.length;
+    let tq = 0;
+    const omT = cmd * omMax, omD = omC * dirDrive;
+    if (cmd > 0.01) {
+      tq = s.torque * ratio * Math.pow(cmd, 0.6) * clamp((omT - omD) / (0.22 * omT + 0.4), 0, 1);
+      tq = Math.min(tq, s.power * Math.pow(cmd, 0.6) / Math.max(1, Math.abs(omD)));
+    }
+    const engBrake = clamp((omD - omT) * 9 * ratio, 0, 0.16 * s.torque * ratio);
+    tq = (tq - engBrake) * dirDrive;
+
+    /* --- Räder --- */
+    const comp = [0, 0, 0, 0];
+    let slipMax = 0, sinkMax = 0, wheelLoad = 0;
+    for (let i = 0; i < 4; i++) {
+      const w = ws[i];
+      const ax = m[0] * w.ax + m[1] * w.ay + m[2] * w.az, ay = m[3] * w.ax + m[4] * w.ay + m[5] * w.az, az = m[6] * w.ax + m[7] * w.ay + m[8] * w.az;
+      let cx = p[0] + ax - ux * w.len, cz = p[2] + az - uz * w.len;
+      const st = w.steer = w.front ? this.steer : 0, sn = Math.sin(st), cs = Math.cos(st);
+      let fx = m[0] * sn + m[2] * cs, fy = m[3] * sn + m[5] * cs, fz = m[6] * sn + m[8] * cs;
+      const fl = Math.hypot(fx, fz) || 1, hx = fx / fl, hz = fz / fl;
+
+      // Raycast 1: harter Boden entlang des Radprofils
+      let hard = -99;
+      for (let e = -1; e <= 1; e++) {
+        const o = e * 0.55 * s.R, h = hardHeight(cx + hx * o, cz + hz * o) - (s.R - Math.sqrt(s.R * s.R - o * o));
+        if (h > hard) hard = h;
+      }
+      // Raycast 2: Schlammoberfläche unter der Aufstandsfläche
+      const L = s.contact[this.aired], hl = L / 2, hw = s.W / 2 * (this.aired ? 1.08 : 1);
+      const inMud = mud.inside(cx, cz), h0 = hardHeight(cx, cz);
+      const thick = inMud ? mud.footprint(cx, cz, hx, hz, hl, hw) : 0;
+      const g = Math.max(hard, h0 + thick);
+      w.gf = w.gf === null ? g : w.gf + (g - w.gf) * Math.min(1, dt * 45);
+
+      const e = 0.3;
+      let nx = hardHeight(cx - e, cz) - hardHeight(cx + e, cz), nz = hardHeight(cx, cz - e) - hardHeight(cx, cz + e), ny = 2 * e;
+      const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+
+      const raw = (p[1] + ay - w.gf - s.R / ny) / Math.max(0.3, uy);
+      const c = w.rest - raw, rateC = clamp((c - w.comp) / dt, -2.5, 2.5); w.comp = c; comp[i] = c;
+      w.len = clamp(raw, w.minLen, w.rest);
+      const wy = p[1] + ay - uy * w.len;
+      cx = p[0] + ax - ux * w.len; cz = p[2] + az - uz * w.len;
+
+      let Nf = 0;
+      if (c > 0 && uy > 0.2) {
+        Nf = w.k * c + w.c * rateC * (rateC > 0 ? 0.75 : 1.15);
+        const over = c - s.travel; if (over > 0) Nf += w.k * 6 * over;          // Anschlagpuffer
+        const other = ws[i ^ 1]; Nf += s.arb * (c - Math.max(0, other.comp));   // Stabilisator
+        Nf = clamp(Nf, 0, s.mass * G * 2);
+      }
+      w.N = Nf; wheelLoad += Nf;
+
+      // Kontaktpunkt und Reifenkoordinaten
+      const rx = cx - nx * s.R - p[0], ry = wy - ny * s.R - p[1], rz = cz - nz * s.R - p[2];
+      const vx = v[0] + W[1] * rz - W[2] * ry, vy = v[1] + W[2] * rx - W[0] * rz, vz = v[2] + W[0] * ry - W[1] * rx;
+      let d = fx * nx + fy * ny + fz * nz; fx -= nx * d; fy -= ny * d; fz -= nz * d; d = Math.hypot(fx, fy, fz) || 1; fx /= d; fy /= d; fz /= d;
+      const sx = ny * fz - nz * fy, sy = nz * fx - nx * fz, sz = nx * fy - ny * fx;
+      const vlo = vx * fx + vy * fy + vz * fz, vla = vx * sx + vy * sy + vz * sz;
+      const roll = Math.abs(w.om * s.R), vs = vlo - w.om * s.R, av = Math.abs(vs);
+
+      // Grip: trocken ↔ Schlammfilm, sinkt mit Schlupf und zugeschmiertem Profil
+      const mf = w.mud = smooth(0.004, 0.05, thick);
+      const airG = this.aired ? (s.tread ? 1.13 : 1.2) : 1;
+      const muMud = s.muMud * airG * (1 - s.fade * smooth(0.4, 3.2, av)) * (1 - (s.tread ? 0.12 : 0.38) * w.clog);
+      const muDry = s.muDirt * (1 - 0.18 * smooth(0.5, 5, av)) * (1 - 0.2 * w.clog);
+      const mu = lerp(muDry, muMud, mf);
+
+      let Fx = 0, Fy = 0;
+      if (Nf > 0) {
+        // Bürstenmodell: kleine elastische Verformung haftet, darüber rutscht der Reifen
+        const K = 42000, D = 480, rel = Math.min(1, roll / 0.28 * dt);
+        w.dx += vs * dt - w.dx * rel; w.dy += vla * dt - w.dy * rel;
+        Fx = -(K * w.dx + D * vs); Fy = -(K * w.dy + D * vla);
+        const max = mu * Nf, mag = Math.hypot(Fx, Fy / (1 + 2 * w.sink));
+        if (mag > max) { const f = max / mag; Fx *= f; Fy *= f; w.dx = -Fx / K; w.dy = -Fy / K; }
+        this.force(nx * Nf + fx * Fx + sx * Fy, ny * Nf + fy * Fx + sy * Fy, nz * Nf + fz * Fx + sz * Fy, rx, ry, rz);
+      } else { w.dx = w.dy = 0; }
+
+      // Schlamm verformen, Einsinktiefe und Bulldozing-Widerstand
+      w.sink = 0; w.spray = 0;
+      if (inMud && Nf > 0) {
+        const press = Nf / (2 * hw * L), still = smooth(0.5, 0.05, Math.max(Math.abs(vlo), 0));
+        w.stand = still > 0 && mf > 0 ? Math.min(0.2, (w.stand || 0) + dt * TUNE.creep * still) : (w.stand || 0) * (1 - dt * 3);
+        const frac = clamp(TUNE.sinkFrac * Math.pow(press / 1e5, 0.8) + w.stand, 0, 0.94);
+        const dig = TUNE.dig * s.digMul * Math.max(0, av - 0.25) * clamp(Nf / 3000, 0, 1.6) * dt;
+        const dir = Math.sign(vlo) || 1;
+        mud.press(cx, cz, hx, hz, hl, hw, frac, dig, dir, vs < 0 ? -1 : 1, dt);
+        w.sink = Math.max(0, mud.fresh(cx, cz) - thick);
+        const qx = cx + hx * dir * s.R * 0.8, qz = cz + hz * dir * s.R * 0.8;
+        const ahead = Math.max(0, mud.thickness(qx, qz) - thick);
+        const Fr = (TUNE.resist * s.W * 0.5 * ahead * ahead + 0.05 * Nf * mf) * (1 + 1.0 * Math.abs(vlo));
+        const f = -Fr * Math.tanh(vlo / 0.04);
+        this.force(fx * f, fy * f, fz * f, rx, ry, rz);
+        w.spray = mf * Math.max(0, av - 0.6);
+      }
+      // Profil setzt sich zu / reinigt sich
+      if (mf > 0.3) w.clog += dt * (0.03 + 0.16 * Math.min(av, 5)) * (s.tread ? 0.4 : 1);
+      else w.clog -= dt * 0.09 * Math.min(roll, 5);
+      if (s.tread && roll > 2.2) w.clog -= dt * 0.55;                        // Stollen schleudern sich frei
+      w.clog = clamp(w.clog, 0, 1);
+
+      // Raddrehung
+      const crr = 0.016 + 0.012 * this.aired;
+      let T = driven.includes(i) ? tq / driven.length : 0;
+      T -= Fx * s.R + crr * Nf * s.R * Math.tanh(w.om * 2) + 0.4 * w.om;
+      w.om += T / this.wheelI * dt;
+      if (brake > 0) { const b = brake * s.brake * (w.front ? 0.62 : 0.38) / this.wheelI * dt; w.om = Math.abs(w.om) <= b ? 0 : w.om - Math.sign(w.om) * b; }
+
+      w.wx = cx; w.wy = wy; w.wz = cz; w.gy = w.gf; w.fx = hx; w.fz = hz; w.vs = vs;
+      if (driven.includes(i) && Nf > 50) slipMax = Math.max(slipMax, clamp(av / Math.max(roll, Math.abs(vlo), 0.8), 0, 1));
+      sinkMax = Math.max(sinkMax, w.sink);
+    }
+
+    /* --- Verteiler und Sperren: starre Kopplung über die Drehzahlen --- */
+    if (this.drive === 2) { const o = (ws[0].om + ws[1].om + ws[2].om + ws[3].om) / 4; for (const w of ws) w.om = o; }
+    else if (this.drive === 1) { const df = (ws[0].om + ws[1].om - ws[2].om - ws[3].om) / 4; ws[0].om -= df; ws[1].om -= df; ws[2].om += df; ws[3].om += df; }
+    for (const w of ws) w.rot += w.om * dt;
+
+    /* --- Bodenfreiheit: Unterboden, Stoßfänger, Dach --- */
+    let bellyN = 0, bellyPen = 0;
+    for (const b of this.pts) {
+      const rx = m[0] * b.x + m[1] * b.y + m[2] * b.z, ry = m[3] * b.x + m[4] * b.y + m[5] * b.z, rz = m[6] * b.x + m[7] * b.y + m[8] * b.z;
+      const X = p[0] + rx, Y = p[1] + ry, Z = p[2] + rz, th = mud.thickness(X, Z), h = hardHeight(X, Z);
+      const pm = h + th - Y; if (pm <= 0) continue;
+      const vx = v[0] + W[1] * rz - W[2] * ry, vy = v[1] + W[2] * rx - W[0] * rz, vz = v[2] + W[0] * ry - W[1] * rx;
+      const ph = h - Y;
+      let Nn = th > 0.01 ? Math.max(0, TUNE.bellyMud * pm - 900 * vy) : 0, drag = Nn * 0.32 + 1500 * pm * (th > 0.01 ? 1 : 0);
+      if (ph > 0) { const n = Math.max(0, 90000 * ph - 5000 * vy); Nn += n; drag += 0.5 * n; }
+      const sp = Math.hypot(vx, vz), f = sp > 1e-5 ? -drag * Math.tanh(sp / 0.05) / sp : 0;
+      this.force(vx * f, Nn, vz * f, rx, ry, rz);
+      if (b.belly) { bellyN += Nn; bellyPen = Math.max(bellyPen, pm); }
+      if (th > 0.02) {                                                        // Unterboden plättet den Mittelkamm
+        const i = Math.round((X - MUD_X0) / CELL), j = Math.round((Z - MUD_Z0) / CELL);
+        for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if (mud.hardAt(i + a, j + c) + mud.get(i + a, j + c) > Y) mud.add(i + a, j + c, -pm * dt * 0.35);
+      }
+    }
+    this.belly = bellyPen; this.bellyLoad += (bellyN / (s.mass * G) - this.bellyLoad) * Math.min(1, dt * 6);
+
+    /* --- Hindernisse und Weltrand --- */
+    for (const o of this.obst) {
+      if (Math.abs(o.x - p[0]) > 4 + o.r || Math.abs(o.z - p[2]) > 4 + o.r) continue;
+      for (let e = -1; e <= 1; e++) {
+        const l = e * s.size[1] * 0.3, X = p[0] + m[2] * l, Z = p[2] + m[8] * l, dx = X - o.x, dz = Z - o.z, dist = Math.hypot(dx, dz) || 1, pen = o.r + s.size[0] * 0.48 - dist;
+        if (pen > 0) { const a = dx / dist, b = dz / dist, vn = v[0] * a + v[2] * b, f = Math.max(0, 60000 * pen - 5000 * vn); this.force(a * f, 0, b * f, X - p[0], 0, Z - p[2]); }
+      }
+    }
+    for (const [k, lo, hi] of [[0, -20, 20], [2, -16, 71]]) {
+      const over = p[k] < lo ? p[k] - lo : p[k] > hi ? p[k] - hi : 0;
+      if (over) this.F[k] -= over * 9000 + v[k] * 2500;
+    }
+
+    /* --- Integration (halb-implizit) --- */
+    const im = dt / s.mass, F = this.F, T = this.T, I = this.I;
+    v[0] += F[0] * im; v[1] += F[1] * im; v[2] += F[2] * im;
+    const a = (m[0] * T[0] + m[3] * T[1] + m[6] * T[2]) / I[0], b = (m[1] * T[0] + m[4] * T[1] + m[7] * T[2]) / I[1], c = (m[2] * T[0] + m[5] * T[1] + m[8] * T[2]) / I[2];
+    const damp = 1 - 0.25 * dt;
+    W[0] = clamp((W[0] + (m[0] * a + m[1] * b + m[2] * c) * dt) * damp, -6, 6);
+    W[1] = clamp((W[1] + (m[3] * a + m[4] * b + m[5] * c) * dt) * damp, -6, 6);
+    W[2] = clamp((W[2] + (m[6] * a + m[7] * b + m[8] * c) * dt) * damp, -6, 6);
+    for (let k = 0; k < 3; k++) p[k] += v[k] * dt;
+    const q = this.q, h = dt / 2, [x, y, z, w] = q;
+    q[0] += h * (W[0] * w + W[1] * z - W[2] * y); q[1] += h * (W[1] * w + W[2] * x - W[0] * z);
+    q[2] += h * (W[2] * w + W[0] * y - W[1] * x); q[3] += h * (-W[0] * x - W[1] * y - W[2] * z);
+    const n = Math.hypot(q[0], q[1], q[2], q[3]); for (let k = 0; k < 4; k++) q[k] /= n;
+    this.updateMatrix();
+
+    /* --- Status --- */
+    this.slip += (slipMax - this.slip) * Math.min(1, dt * 6);
+    this.sink += (sinkMax - this.sink) * Math.min(1, dt * 8);
+    const trying = cmd > 0.08, slow = Math.abs(vf) < 0.22;
+    this.stuckT = trying && slow && this.bellyLoad > 0.12 ? this.stuckT + dt : slow && this.stuckT > 0.8 && this.bellyLoad > 0.1 ? this.stuckT : Math.max(0, this.stuckT - dt * 2);
+    if (this.stuckT > 0.8) { this.state = 2; this.stuckT = Math.min(this.stuckT, 1.6); }
+    else this.state = (trying && this.slip > 0.4) || (this.bellyLoad > 0.05) || (trying && slow && this.sink > 0.04) ? 1 : 0;
+  }
+}
