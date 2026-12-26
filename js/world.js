@@ -3,7 +3,8 @@
    Fahrzeugmodelle, Schlammspritzer, Winden-Anker und Seil.
    ===================================================================== */
 import { CARS, WINCH, clamp, lerp, smooth, rgb } from './config.js';
-import { CELL, N, TILE, MUD_X0, MUD_Z0, hardHeight } from './mudpatch.js';
+import { CELL, N, MUD_X0, MUD_Z0, EDGE } from './mudpatch.js';
+import { hardHeight, groundHeight, pathX, pathSlope, edgeL, edgeR, bypassX, at, ROOTS, SLABS, SCENERY, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
    Browser ohne Import-Map). Muss fertig sein, bevor createWorld() läuft. */
@@ -24,32 +25,23 @@ export function createRenderer(canvas) {
      optional h = Angriffshöhe des Seils über dem Boden und r = Stammradius.
    createWorld(mud, { anchors: MEINE_LISTE }) übernimmt Modell, Hindernis und Winde.
    Steht der Baum schon im Wald (z. B. InstancedMesh), genügt draw: false. */
-export const TEST_ANCHORS = [
-  { type: 'post', name: 'Pfosten Einfahrt links', x: 5.7, z: 4.5 },
-  { type: 'post', name: 'Pfosten Einfahrt rechts', x: -5.7, z: 4.5 },
-  { type: 'tree', name: 'Baum Grube links', x: 5.9, z: 19 },
-  { type: 'tree', name: 'Baum Grube rechts', x: -5.9, z: 19 },
-  { type: 'post', name: 'Pfosten Ausfahrt links', x: 3.9, z: 27.5 },
-  { type: 'post', name: 'Pfosten Ausfahrt rechts', x: -3.9, z: 27.5 },
-  { type: 'post', name: 'Pfosten Hangmitte', x: 4.2, z: 41 },
-  { type: 'tree', name: 'Baum Hangkante links', x: 4.4, z: 53 },
-  { type: 'post', name: 'Pfosten Hangkante rechts', x: -3.6, z: 51 }
-];
 const ANCHOR_TYPES = { post: { h: 0.75, r: 0.17 }, tree: { h: 0.85, r: 0.26 } };
 export function createAnchors(list) {
   return list.map(({ type = 'post', name = 'Anker', x, z, h = ANCHOR_TYPES[type].h, r = ANCHOR_TYPES[type].r, draw = true }) =>
     ({ type, name, x, y: hardHeight(x, z) + h, z, h, r, draw }));
 }
+/* Anker sind auch Hindernisse. Über anchor erkennt die Winde ihren eigenen Pfosten. */
+export const anchorObstacles = anchors => anchors.map(a => ({ x: a.x, z: a.z, r: a.r, top: a.y - a.h + (a.type === 'tree' ? 6 : 1.25), kind: a.type === 'tree' ? 'Baumstamm' : 'Pfosten', anchor: a }));
 
 /* Baut die komplette Szene. Reihenfolge ist wichtig: rnd() liefert eine feste Zahlenfolge. */
-export function createWorld(mud, { anchors: anchorList = TEST_ANCHORS } = {}) {
-  const SKY = 0xb4b6af;
+export function createWorld(mud, { anchors: anchorList = [] } = {}) {
+  const SKY = 0xc4b79c;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 26, 82);
-  const camera = new THREE.PerspectiveCamera(46, 2, 0.1, 140);
-  scene.add(new THREE.HemisphereLight(0xdfe4e6, 0x6b5d4a, 2.1));
-  const sun = new THREE.DirectionalLight(0xfff0d6, 2.7);
+  scene.fog = new THREE.Fog(SKY, 20, 80);
+  const camera = new THREE.PerspectiveCamera(46, 2, 0.1, 86);
+  scene.add(new THREE.HemisphereLight(0xe9e2cf, 0x6e573c, 2.0));
+  const sun = new THREE.DirectionalLight(0xffe2b4, 2.8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 40 });
@@ -57,11 +49,11 @@ export function createWorld(mud, { anchors: anchorList = TEST_ANCHORS } = {}) {
   sun.shadow.camera.updateProjectionMatrix?.();
   scene.add(sun, sun.target);
 
-  const grain = makeGrain(), obstacles = [];
-  addTerrain(scene, grain);
+  const grain = makeGrain(), obstacles = trackObstacles();
+  addTerrain(scene, mud, grain);
   addMud(scene, mud, grain);
-  addScenery(scene, obstacles);
-  const anchors = createAnchors(anchorList); addAnchors(scene, anchors, obstacles);
+  addScenery(scene);
+  const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors)); addAnchors(scene, anchors);
   const models = { starter: makeCar(scene, 'starter'), fourby: makeCar(scene, 'fourby') };
   return { scene, camera, sun, obstacles, anchors, models, spray: makeSpray(scene), rope: makeRope(scene, camera) };
 }
@@ -122,29 +114,38 @@ function makeGrain() {
 }
 const UV = 1 / 2.4;
 
-/* ---------- Gelände (unter den Kacheln abgesenkt, dort zeichnet MudPatch) ---------- */
-const DRY = rgb(0x99907e), DRY2 = rgb(0x7f7766), GREENISH = rgb(0x7c7c60);
+/* ---------- Gelände: Streifen quer zum Weg, einzeln ausblendbar.
+   Unter den Schlammkacheln abgesenkt, dort zeichnet MudPatch. ---------- */
+const DRY = rgb(0x8f7a5a), DRY2 = rgb(0x75624a), GRASS = rgb(0x6f7040), FLOOR = rgb(0x5f5233);
 function dryColor(x, z, out) {
-  const n = 0.5 + 0.28 * Math.sin(x * 0.55 + 1.7 * Math.sin(z * 0.23)) + 0.22 * Math.sin(z * 0.9 + x * 1.7);
-  const g = smooth(6.5, 12, Math.abs(x)) * 0.85, track = 0.12 * (smooth(1.35, 1.0, Math.abs(Math.abs(x) - 0.75) + 0.75));
-  for (let k = 0; k < 3; k++) out[k] = lerp(lerp(DRY[k], DRY2[k], clamp(n, 0, 1)), GREENISH[k], g) * (1 - track);
+  const n = clamp(0.5 + 0.28 * Math.sin(x * 0.55 + 1.7 * Math.sin(z * 0.23)) + 0.22 * Math.sin(z * 0.9 + x * 1.7), 0, 1), k0 = 1 / Math.sqrt(1 + pathSlope(z) ** 2);
+  // Weg und Ausweichspur erdig, dazwischen Gras, am Rand Waldboden
+  const by = z > 60 && z < 123 ? Math.abs(x - bypassX(z)) + 0.3 : 99, d = Math.min(Math.abs(x - pathX(z)) * k0, by) + 0.35 * Math.sin(x * 0.9 + z * 1.1);
+  const g = smooth(1.5, 2.9, d), f = smooth(0, 5, Math.max(x - edgeL(z), edgeR(z) - x)) * 0.8, rut = 0.16 * (1 - smooth(0.25, 0.6, Math.abs(Math.min(d, 3) - 0.8)));
+  for (let k = 0; k < 3; k++) out[k] = lerp(lerp(lerp(DRY[k], DRY2[k], n), GRASS[k] * (0.85 + 0.3 * n), g), FLOOR[k] * (0.85 + 0.3 * n), f) * (1 - rut);
   return out;
 }
-function addTerrain(scene, grain) {
-  const S = 0.64, nx = 76, nz = 150, X0 = -24.32, Z0 = -19.2, pos = [], nor = [], col = [], uv = [], idx = [], c = [0, 0, 0];
-  const mx1 = MUD_X0 + TILE, mz1 = MUD_Z0 + 2 * TILE;
-  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
-    const x = X0 + i * S, z = Z0 + j * S, inside = x > MUD_X0 + 0.1 && x < mx1 - 0.1 && z > MUD_Z0 + 0.1 && z < mz1 - 0.1;
-    pos.push(x, hardHeight(x, z) - (inside ? 1.2 : 0), z);
-    const e = 0.2, a = hardHeight(x - e, z) - hardHeight(x + e, z), b = hardHeight(x, z - e) - hardHeight(x, z + e), l = Math.hypot(a, 2 * e, b);
-    nor.push(a / l, 2 * e / l, b / l); dryColor(x, z, c); col.push(...c); uv.push(x * UV, z * UV);
+function addTerrain(scene, mud, grain) {
+  const S = CELL * EDGE, NX = 100, NZ = 32, Z0 = MUD_Z0 - 60 * S, mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grain }), c = [0, 0, 0];
+  const idx = new Uint16Array(NX * NZ * 6); let q = 0;
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + NX + 1; idx.set([a, b, a + 1, a + 1, b, b + 1], q); q += 6; }
+  const index = new THREE.BufferAttribute(idx, 1), V = (NX + 1) * (NZ + 1), e = CELL, n = 0.1;
+  for (let s = 0; s < 16; s++) {
+    const pos = new Float32Array(V * 3), nor = new Float32Array(V * 3), col = new Float32Array(V * 3), uv = new Float32Array(V * 2);
+    const zs = Z0 + s * NZ * S, xs = MUD_X0 + Math.round((pathX(zs + NZ * S / 2) - NX * S / 2 - MUD_X0) / S) * S; let k = 0;
+    for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++, k++) {
+      const x = xs + i * S, z = zs + j * S;
+      const low = mud.inside(x - n, z - n) && mud.inside(x + n, z + n) && mud.inside(x - n, z + n) && mud.inside(x + n, z - n);
+      pos[k * 3] = x; pos[k * 3 + 1] = groundHeight(x, z) - (low ? 1.2 : 0); pos[k * 3 + 2] = z;
+      const a = groundHeight(x - e, z) - groundHeight(x + e, z), b = groundHeight(x, z - e) - groundHeight(x, z + e), l = Math.hypot(a, 2 * e, b);
+      nor[k * 3] = a / l; nor[k * 3 + 1] = 2 * e / l; nor[k * 3 + 2] = b / l;
+      dryColor(x, z, c); col.set(c, k * 3); uv[k * 2] = x * UV; uv[k * 2 + 1] = z * UV;
+    }
+    const g = new THREE.BufferGeometry();
+    for (const [name, d, size] of [['position', pos, 3], ['normal', nor, 3], ['color', col, 3], ['uv', uv, 2]]) g.setAttribute(name, new THREE.BufferAttribute(d, size));
+    g.setIndex(index);
+    const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; scene.add(mesh);
   }
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
-  const g = new THREE.BufferGeometry();
-  for (const [n, d, s] of [['position', pos, 3], ['normal', nor, 3], ['color', col, 3], ['uv', uv, 2]]) g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(d), s));
-  g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
-  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, map: grain }));
-  mesh.receiveShadow = true; scene.add(mesh);
 }
 
 /* ---------- Schlamm-Mesh: Höhen und Farben schreibt refreshPatch() in mudpatch.js ---------- */
@@ -164,42 +165,98 @@ function addMud(scene, mud, grain) {
       const b = new THREE.BufferAttribute(a, s); if (n !== 'uv') b.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, b);
     }
     g.setIndex(new THREE.BufferAttribute(idx, 1));
-    p.mesh = new THREE.Mesh(g, mudMat); p.mesh.receiveShadow = true; p.mesh.frustumCulled = false; scene.add(p.mesh);
+    p.mesh = new THREE.Mesh(g, mudMat); p.mesh.receiveShadow = true; scene.add(p.mesh);
+    // feste Hülle, damit entfernte Kacheln nicht gezeichnet werden (Höhen ändern sich nur um Dezimeter)
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(p.x0 + N * CELL / 2, groundHeight(p.x0 + N * CELL / 2, p.z0 + N * CELL / 2), p.z0 + N * CELL / 2), N * CELL * 0.72 + 1);
     p.H = new Float32Array((V + 2) * (V + 2));
   }
 }
 
-/* ---------- Kulisse: Bäume, Klötze, Messlatten ---------- */
-function addScenery(scene, obstacles) {
-  const b = new Build();
-  const tree = (x, z, s) => {
-    const y = hardHeight(x, z) - 0.1;
-    b.disc('y', x, y + 0.7 * s, z, 0.15 * s, 0.11 * s, 1.5 * s, 6, 0x5d5142);
-    const c = [0x5d6650, 0x667056, 0x596149][rnd() * 3 | 0];
-    b.disc('y', x, y + 2.0 * s, z, 1.05 * s, 0.4 * s, 1.5 * s, 7, c); b.disc('y', x, y + 3.2 * s, z, 0.78 * s, 0.02, 1.7 * s, 7, c);
-    obstacles.push({ x, z, r: 0.22 * s });
-  };
-  for (const [x, z, s] of [[9.5, -4, 1.1], [-10, 2, 1.3], [11, 9, 1.4], [-11.5, 14, 1], [10, 24, 1.1], [-9.5, 29, 1.35], [8, 38, 1.2], [-8.5, 43, 1], [9.5, 54, 1.4], [-7, 58, 1.2], [-14, -8, 1.5], [15, 1, 1.2], [16, 18, 1.5], [-17, 22, 1.4], [14.5, 33, 1], [-15, 36, 1.5], [15, 46, 1.3], [-14, 52, 1.2], [3, 68, 1.3], [-4, 66, 1]]) tree(x, z, s);
-  for (const [x, z, sx, sy, sz, yaw] of [[4.6, -5, 1, 1, 1, 0.3], [-4.8, -2, 1.2, 0.8, 0.8, 0.8], [5.4, 1.5, 0.8, 0.5, 1.6, 0.1], [-5.2, 33, 1.4, 1, 1, 0.5], [5.2, 47, 1, 1.4, 1, 0.2], [-4.6, 54, 1.8, 0.6, 1, 1]]) {
-    b.box(x, hardHeight(x, z) + sy / 2 - 0.08, z, sx, sy, sz, 0x9b9a93, yaw, 0.94); obstacles.push({ x, z, r: Math.max(sx, sz) * 0.52 });
+/* ---------- Kulisse: alles Mehrfache per InstancedMesh, in Abschnitten von 40 m ausblendbar ---------- */
+function blob(b, y, sx, sy, sz, hex, seg, seed) {            // unregelmäßiger Low-Poly-Klumpen
+  const ring = (r, h, k) => Array.from({ length: seg }, (_, i) => { const a = (i + k * 0.4) / seg * Math.PI * 2, q = r * (1 + 0.16 * Math.sin(i * 2.4 + k * 1.9 + seed)); return [Math.cos(a) * q * sx, y + h * sy, Math.sin(a) * q * sz]; });
+  return b.loft([ring(0.92, -0.35, 0), ring(1, 0.25, 1), ring(0.78, 0.72, 2), ring(0.36, 1, 3)], hex);
+}
+const MODELS = {
+  pine: b => { b.disc('y', 0, 2.1, 0, 0.21, 0.12, 4.6, 6, 0x6b4f37); b.disc('y', 0, 4.5, 0, 1.35, 0.6, 1.1, 7, 0x59633a); b.disc('y', 0, 5.6, 0, 1.0, 0.05, 1.5, 7, 0x667041); },
+  spruce: b => { b.disc('y', 0, 0.5, 0, 0.2, 0.15, 1.4, 5, 0x574433); b.disc('y', 0, 2.0, 0, 1.4, 0.55, 1.9, 7, 0x4a5636); b.disc('y', 0, 3.5, 0, 1.0, 0.3, 1.6, 7, 0x525f3a); b.disc('y', 0, 4.8, 0, 0.62, 0.02, 1.6, 6, 0x5b683e); },
+  bush: b => { blob(b, 0.2, 0.62, 0.5, 0.62, 0x66703c, 6, 1); blob(b, 0.15, 0.4, 0.35, 0.45, 0x747a42, 5, 4); },
+  stump: b => { b.disc('y', 0, 0.12, 0, 0.36, 0.28, 0.66, 8, 0x624a34); b.disc('y', 0, 0.455, 0, 0.27, 0.26, 0.02, 8, 0xb08f60); },
+  rock: b => { blob(b, 0.02, 0.95, 1, 0.9, 0x8d877a, 7, 2); }
+};
+/* place(i, m) setzt die Matrix des i-ten Eintrags */
+function instance(scene, geo, mat, list, place, shadow = false) {
+  const zones = new Map(), m = new THREE.Matrix4(), col = new THREE.Color();
+  for (const o of list) { const k = Math.floor(o.z / 40); if (!zones.has(k)) zones.set(k, []); zones.get(k).push(o); }
+  for (const zone of zones.values()) {
+    const im = new THREE.InstancedMesh(geo, mat, zone.length);
+    zone.forEach((o, i) => { place(o, m); im.setMatrixAt(i, m); im.setColorAt(i, col.setScalar(o.tint || 1)); });
+    im.receiveShadow = shadow; im.computeBoundingSphere(); scene.add(im);
   }
-  // Messlatten am Grubenrand, 20-cm-Teilung
-  for (const [x, z] of [[4.75, 8], [-4.75, 8], [4.75, 13], [-4.75, 13], [4.75, 17.5], [-4.75, 17.5]]) {
-    const y = hardHeight(x, z); for (let k = 0; k < 5; k++) b.box(x, y + 0.1 + k * 0.2, z, 0.07, 0.2, 0.07, k % 2 ? 0xe8e4d8 : 0xb5532f);
+}
+function addScenery(scene) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true }), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3();
+  for (const kind in MODELS) {
+    const b = new Build(); MODELS[kind](b);
+    instance(scene, b.geo(), mat, SCENERY[kind], (o, m) => m.compose(P.set(o.x, hardHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.yaw), S.setScalar(o.s)));
   }
-  const m = new THREE.Mesh(b.geo(), new THREE.MeshLambertMaterial({ vertexColors: true })); scene.add(m);
+  // Wurzeln: Oberkante liegt genau auf dem Höcker der Physik, Enden tauchen in den Boden
+  const rb = new Build(), ring = (x, r) => Array.from({ length: 7 }, (_, i) => { const a = i / 7 * Math.PI * 2; return [x, Math.sin(a) * r, Math.cos(a) * r + 0.05 * Math.sin(x * 9)]; });
+  rb.loft([ring(-0.5, 0.5), ring(-0.3, 0.9), ring(-0.1, 1), ring(0.12, 0.92), ring(0.32, 1), ring(0.5, 0.5)], 0x6f5238);
+  instance(scene, rb.geo(), mat, ROOTS, (o, m) => {
+    const l = o.len / 2, ax = o.x - o.c * l, az = o.z - o.s * l, bx = o.x + o.c * l, bz = o.z + o.s * l, ya = groundHeight(ax, az), yb = groundHeight(bx, bz);
+    T.set(bx - ax, yb - ya, bz - az); const len = T.length(); Q.setFromUnitVectors(P.set(1, 0, 0), T.normalize());
+    m.compose(P.set(o.x, groundHeight(o.x, o.z) + o.h - 0.13, o.z), Q, S.set(len, 0.13, 0.17));
+  }, true);
+  // Überfahrbare Steine: gleiche Kuppel wie bumpHeight()
+  const sb = new Build(), dome = t => Array.from({ length: 9 }, (_, i) => { const a = i / 9 * Math.PI * 2; return [Math.cos(a) * t, 1 - smooth(0.15, 1, t) - (t > 0.95 ? 0.25 : 0), Math.sin(a) * t]; });
+  sb.loft([dome(1), dome(0.8), dome(0.55), dome(0.3), dome(0.12)], 0x9a9282);
+  instance(scene, sb.geo(), mat, SLABS, (o, m) => m.compose(P.set(o.x, groundHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.x * 3), S.set(o.r, o.h, o.r)), true);
+  addLandmarks(scene, mat);
+}
+
+/* ---------- Einzelstücke: Wegweiser, Checkpoint-Pfosten, Zielbogen, Forsthütte, Holzstapel ---------- */
+function addLandmarks(scene, mat) {
+  const b = new Build(), WOOD = 0x7a5c3c, DARK = 0x5a4430, CUT = 0xb8955f, AMBER = 0xd99a3a;
+  for (const c of CHECKPOINTS) for (const e of [-1, 1]) {
+    const x = at(c.z, e * 3.1), y = groundHeight(x, c.z);
+    b.disc('y', x, y + 0.45, c.z, 0.08, 0.07, 1.3, 7, WOOD); b.disc('y', x, y + 0.92, c.z, 0.088, 0.086, 0.14, 7, AMBER);
+  }
+  const gy = groundHeight(GOAL.x, GOAL.z);
+  for (const e of [-1, 1]) b.disc('y', GOAL.x + e * GATE, gy + 1.45, GOAL.z, 0.13, 0.11, 3.3, 8, WOOD);
+  b.box(GOAL.x, gy + 3.05, GOAL.z, GATE * 2 + 0.7, 0.2, 0.2, DARK); b.box(GOAL.x, gy + 2.72, GOAL.z, 1.5, 0.34, 0.06, AMBER);
+  // Wegweiser: Pfosten und Brett mit Spitze zum Forstweg
+  const sy = groundHeight(SIGN.x, SIGN.z); b.disc('y', SIGN.x, sy + 1, SIGN.z, 0.09, 0.08, 2.3, 7, DARK);
+  b.loft([-0.045, 0.045].map(d => [[SIGN.x + 0.9, sy + 1.45, SIGN.z - 0.12 + d], [SIGN.x + 0.9, sy + 1.95, SIGN.z - 0.12 + d], [SIGN.x - 0.9, sy + 1.95, SIGN.z - 0.12 + d], [SIGN.x - 1.2, sy + 1.7, SIGN.z - 0.12 + d], [SIGN.x - 0.9, sy + 1.45, SIGN.z - 0.12 + d]]), CUT);
+  const m = new THREE.Mesh(b.geo(), mat); scene.add(m);
+  const text = document.createElement('canvas'); text.width = 256; text.height = 64;
+  const g = text.getContext('2d'); g.fillStyle = '#3a2a1a'; g.font = '700 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Forsthütte', 128, 34, 246);
+  const tex = new THREE.CanvasTexture(text); tex.colorSpace = THREE.SRGBColorSpace;
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.42), new THREE.MeshLambertMaterial({ map: tex, transparent: true }));
+  label.position.set(SIGN.x, sy + 1.7, SIGN.z - 0.17); label.rotation.y = Math.PI; scene.add(label);
+
+  const place = (build, o) => { const h = new THREE.Mesh(build.geo(), mat); h.position.set(o.x, Math.min(groundHeight(o.x - 1.5, o.z), groundHeight(o.x + 1.5, o.z)), o.z); h.rotation.y = o.yaw; scene.add(h); };
+  const hut = new Build().box(0, 0.05, 0, 4.4, 0.5, 3.4, 0x857f72);
+  for (let k = 0; k < 7; k++) hut.box(0, 0.44 + k * 0.3, 0, k % 2 ? 4.1 : 4, 0.29, k % 2 ? 3 : 3.1, k % 2 ? 0x7c5c3b : 0x6f5134);
+  hut.loft([-2, 2].map(x => [[x, 2.35, -1.5], [x, 3.6, 0], [x, 2.35, 1.5]]), 0x745638);
+  for (const e of [-1, 1]) hut.loft([-2.4, 2.4].map(x => [[x, 3.72, 0], [x, 3.58, 0], [x, 2.05, e * 1.95], [x, 2.2, e * 2.0]]), 0x5b4a3c);
+  hut.box(-0.7, 1.15, -1.56, 0.85, 1.75, 0.08, 0x3f3022); hut.box(0.95, 1.4, -1.56, 0.95, 0.75, 0.08, 0xd9c58e); hut.box(0.95, 1.4, -1.61, 0.06, 0.75, 0.05, 0x3f3022); hut.box(1.2, 3.5, 0.6, 0.45, 1.1, 0.45, 0x8b8578);
+  place(hut, HUT);
+  const pile = new Build();
+  for (let r = 0; r < 4; r++) for (let k = 0; k < 5 - r; k++) { const y = 0.18 + r * 0.27, z = (k - (4 - r) / 2) * 0.32; pile.disc('x', 0, y, z, 0.16, 0.16, 2.5, 7, 0x6b4f37); for (const e of [-1, 1]) pile.disc('x', e * 1.255, y, z, 0.13, 0.13, 0.02, 7, CUT); }
+  place(pile, PILE);
 }
 
 /* ---------- Anker: dicke Pfosten und Einzelbäume mit Gurt auf Angriffshöhe ---------- */
-function addAnchors(scene, anchors, obstacles) {
+function addAnchors(scene, anchors) {
   const b = new Build();
   for (const { type, x, y, z, h, r, draw } of anchors) {
-    obstacles.push({ x, z, r });
     if (!draw) continue;
     const y0 = y - h;
     if (type === 'tree') {
       b.disc('y', x, y0 + 1.2, z, r * 1.15, r * 0.7, 2.8, 8, 0x54483a);
-      b.disc('y', x, y0 + 3.2, z, 1.5, 0.75, 1.7, 8, 0x4f5b45); b.disc('y', x, y0 + 4.7, z, 1.15, 0.03, 2.0, 8, 0x566349);
+      b.disc('y', x, y0 + 3.4, z, r * 0.7, r * 0.6, 1.6, 8, 0x54483a);           // hohe Krone: freie Sicht darunter
+      b.disc('y', x, y0 + 4.9, z, 1.5, 0.75, 1.7, 8, 0x56603c); b.disc('y', x, y0 + 6.4, z, 1.15, 0.03, 2.0, 8, 0x606b40);
     } else {
       b.disc('y', x, y0 + 0.45, z, r, r * 0.94, 1.5, 9, 0x6f5538); b.disc('y', x, y0 + 1.22, z, r * 0.94, r * 0.7, 0.05, 9, 0xa98a5e);
     }
@@ -219,7 +276,7 @@ function makeRope(scene, camera) {
   rope.frustumCulled = false; rope.visible = false; scene.add(rope);
   const ringGeo = new THREE.RingGeometry(0.8, 1, 28);
   const ring = (color, opacity) => { const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthTest: false, depthWrite: false, fog: false })); m.visible = false; m.renderOrder = 5; scene.add(m); return m; };
-  const active = ring(0xf0a43a, 0.85), next = ring(0xf1ecdf, 0.5);
+  const active = ring(0xf0a43a, 0.85), next = ring(0xf1ecdf, 0.5), hidden = ring(0xee6f4c, 0.6);
   const mark = (m, a) => {
     m.visible = !!a; if (!a) return;
     m.position.set(a.x, a.y, a.z); m.quaternion.copy(camera.quaternion);
@@ -228,7 +285,8 @@ function makeRope(scene, camera) {
   let sag = 0, shown = null;
   return function drawRope(car, dt) {
     const w = car.winch, a = w.anchor;
-    mark(active, a); mark(next, w.load > 0 ? null : w.next);
+    mark(active, a); mark(next, w.load > 0 ? null : w.next); mark(hidden, a || w.next ? null : w.hidden);
+    rope.material.color.setHex(w.blocked ? 0xee6f4c : 0xe9d9a6);
     rope.visible = !!a; if (!a) { shown = null; return; }
     w.locate(car);
     const dx = a.x - w.x, dy = a.y - w.y, dz = a.z - w.z, d = Math.hypot(dx, dy, dz) || 1;

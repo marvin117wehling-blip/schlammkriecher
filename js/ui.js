@@ -2,7 +2,8 @@
    Touch-Steuerung, Kamera, HUD, Reset
    ===================================================================== */
 import { clamp } from './config.js';
-import { hardHeight } from './mudpatch.js';
+import { hardHeight } from './track.js';
+import { blocker } from './physics.js';
 
 export const $ = id => document.getElementById(id);
 export const touch = { left: 0, right: 0, brake: 0, gas: 0, winch: 0 };
@@ -79,11 +80,15 @@ function initCamGestures() {
   releasers.push(() => { id = null; });
 }
 export function snapCam(car) { cam.yaw = car.yaw(); cam.off = 0; cam.x = NaN; }
+let camSide = 2.9;
 export function moveCam(camera, car, dt) {
   const y = car.yaw(); let d = y - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); cam.yaw += d * (1 - Math.exp(-dt * 1.7));
   const a = cam.yaw + cam.off, dist = innerWidth > innerHeight ? 5.0 : 7.2, fx = Math.sin(a), fz = Math.cos(a), p = car.p;
   // schräg hinten, leicht links versetzt: beide linken Räder und die Spur sind sichtbar
-  const side = 2.9, h = 1.3 + cam.pitch * 5;
+  // Steht ein Stamm zwischen Kamera und Auto, rückt sie sanft in die eben gefahrene Spur
+  const view = s => blocker(car.obst, p[0] - fx * dist + fz * s, p[1] + 1.3, p[2] - fz * dist - fx * s, p[0], p[1] + 0.5, p[2], 0.3, null);
+  camSide += ((view(2.9) ? (view(0.4) ? 1.5 : 0.4) : 2.9) - camSide) * (Number.isNaN(cam.x) ? 1 : 1 - Math.exp(-dt * 2.5));
+  const side = camSide, h = 1.3 + cam.pitch * 5;
   let x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side, yy = p[1] + h;
   yy = Math.max(yy, hardHeight(x, z) + 0.7);
   const snap = Number.isNaN(cam.x), k = snap ? 1 : 1 - Math.exp(-dt * 3.2), kt = snap ? 1 : 1 - Math.exp(-dt * 7);
@@ -105,7 +110,7 @@ export function readInput(car) {
 
 /* ---------- Anzeige ---------- */
 let toastT = 0;
-export function toast(s) { $('toast').textContent = s; $('toast').classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 2600); }
+export function toast(s, ms = 2600) { $('toast').textContent = s; $('toast').classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), ms); }
 function label(el, txt, on, off) { el.querySelector('b').textContent = txt; el.classList.toggle('on', !!on); el.setAttribute('aria-disabled', off ? 'true' : 'false'); }
 export function hud(car) {
   $('status').dataset.s = car.state; $('stTxt').textContent = ['Frei', 'Kämpft', 'Aufgesessen'][car.state];
@@ -115,25 +120,34 @@ export function hud(car) {
   $('slipV').textContent = Math.round(car.slip * 100) + ' %'; $('slipB').style.transform = `scaleX(${car.slip})`; $('slipB').style.background = car.slip > 0.6 ? 'var(--bad)' : 'var(--amber)';
   winchHud(car);
   const clog = Math.max(...car.wheels.map(w => w.clog));
-  $('note').textContent = car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && !car.spec.tread ? 'Reifenprofil zugeschmiert' : '';
+  $('note').textContent = car.winch.blocked ? 'Seil blockiert: ' + car.winch.blocked.kind : car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && !car.spec.tread ? 'Reifenprofil zugeschmiert' : '';
 }
 
+let wasBlocked = false;
 function winchHud(car) {
   const w = car.winch, on = !!w.anchor;
   if (w.lost) { w.lost = false; toast('Seil zu kurz, Winde gelöst'); }
   if (w.atEnd) { w.atEnd = false; toast('Am Anker angekommen'); }
+  if (w.blocked && !wasBlocked) toast(w.blocked.kind + ' im Seil, Winde stoppt. Umhängen oder umfahren.', 4000);
+  wasBlocked = !!w.blocked;
   w.scan(car);
-  label($('bHook'), w.next ? (on ? 'Nächster' : 'Einhängen') : on ? 'Lösen' : 'Kein Anker', on, !on && !w.next);
+  label($('bHook'), w.next ? (on ? 'Nächster' : 'Einhängen') : on ? 'Lösen' : w.hidden ? 'Verdeckt' : 'Kein Anker', on, !on && !w.next);
   $('bPull').classList.toggle('off', !on);
-  $('pullV').textContent = on ? Math.round(w.dist) + ' m' : 'kein Seil';
+  $('pullV').textContent = w.blocked ? 'blockiert' : on ? Math.round(w.dist) + ' m' : 'kein Seil';
   $('pullB').style.transform = `scaleX(${w.load})`;
 }
 
+/* ---------- Fortschritt: Checkpoints und ruhige Ankunft ---------- */
+export function progress(trip, car) {
+  const e = trip.update(car.p[0], car.p[2]); if (!e) return;
+  if (e === 'goal') $('arrive').hidden = false; else toast('Checkpoint ' + e.name + '. ' + e.tip, 5000);
+}
+
 /* ---------- Alles verdrahten ---------- */
-export function initUI({ car, mud, models }) {
+export function initUI({ car, mud, trip, models }) {
   // Scrollen, Zoomen, Lupe und Kontextmenü unterbinden. Nur die Schalter behalten ihr touchstart.
   for (const ev of ['touchstart', 'touchmove', 'gesturestart', 'gesturechange', 'contextmenu', 'dblclick', 'wheel', 'selectstart', 'dragstart'])
-    document.addEventListener(ev, e => { if (e.cancelable && !(ev === 'touchstart' && e.target.closest('.sw, #turnOk'))) e.preventDefault(); }, { passive: false });
+    document.addEventListener(ev, e => { if (e.cancelable && !(ev === 'touchstart' && e.target.closest('.sw, #turnOk, #arrive'))) e.preventDefault(); }, { passive: false });
 
   initSteer(); initGas(); initCamGestures();
   hold($('brake'), v => touch.brake = v);
@@ -141,7 +155,8 @@ export function initUI({ car, mud, models }) {
   const unhook = () => { if (!car.winch.anchor) return; car.winch.detach(); hud(car); toast('Winde gelöst'); };
   const hook = () => {
     const had = car.winch.anchor, a = car.winch.cycle(car); hud(car);
-    toast(a ? a.name + ' · lang drücken löst' : had ? 'Winde gelöst' : 'Kein Anker in Reichweite');
+    const w = car.winch;
+    toast(a ? a.name + ' · lang drücken löst' : had ? 'Winde gelöst' : w.hidden ? w.hidden.name + ' verdeckt: ' + w.hiddenBy.kind + ' im Weg' : 'Kein Anker in Reichweite');
   };
   tapOrHold($('bHook'), 450, hook, unhook);
   addEventListener('keydown', e => { keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (e.code === 'KeyE' && !e.repeat) hook(); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
@@ -157,9 +172,10 @@ export function initUI({ car, mud, models }) {
     for (const k in models) models[k].grp.visible = k === car.key;
   }
   function doReset(all) {
-    if (all) mud.reset();
-    car.place(0, -9, 0); for (const w of car.wheels) w.clog = 0; models[car.key].dirt.fill(0); snapCam(car);
-    toast(all ? 'Auto und Schlamm zurückgesetzt' : 'Auto am Start. Reset lang drücken glättet auch den Schlamm.');
+    if (all) { mud.reset(); trip.reset(); }
+    $('arrive').hidden = true;
+    const s = trip.spot; car.place(s.x, s.z, s.yaw); for (const w of car.wheels) w.clog = 0; models[car.key].dirt.fill(0); snapCam(car);
+    toast(all ? 'Neu am Start, Schlamm geglättet' : (s.name ? 'Checkpoint ' + s.name : 'Am Start') + '. Lang drücken: ganz von vorn.', 3500);
   }
   tap($('bCar'), () => {
     const [x, , z] = car.p, y = car.yaw(); car.setCar(car.key === 'starter' ? 'fourby' : 'starter');
@@ -177,6 +193,8 @@ export function initUI({ car, mud, models }) {
       else { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation?.lock?.('landscape'); }
     } catch (_) { if (!document.fullscreenElement) toast('Vollbild ist hier nicht möglich.'); }
   });
+  tap($('goOn'), () => { $('arrive').hidden = true; });
+  tap($('again'), () => doReset(true));
   tap($('turnOk'), () => { $('turn').hidden = true; });
 
   syncUI();

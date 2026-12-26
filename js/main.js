@@ -2,14 +2,15 @@
    Bootstrapping, Spielschleife, adaptive Qualität
    ===================================================================== */
 import { MudField, refreshPatch } from './mudpatch.js';
+import { MUD_TILES, ANCHORS, Trip } from './track.js';
 import { Vehicle } from './physics.js';
 import { loadThree, createRenderer, createWorld, drawCar } from './world.js';
-import { $, cam, touch, toast, showGas, readInput, hud, snapCam, moveCam, release, initUI } from './ui.js';
+import { $, cam, touch, toast, showGas, readInput, hud, snapCam, moveCam, release, initUI, progress } from './ui.js';
 
 const STEP = 1 / 240;
 const MAX_DPR = 1.5;
 let dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
-let renderer, world, mud, car;
+let renderer, world, mud, car, trip;
 let lastT = 0, acc = 0, hudT = 0, sizeDirty = false;
 
 function resize() {
@@ -33,7 +34,7 @@ function advance(dt) {
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
   world.spray(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
-  if ((hudT += dt) > 0.1) { hudT = 0; hud(car); }
+  if ((hudT += dt) > 0.1) { hudT = 0; hud(car); progress(trip, car); }
 }
 const render = () => renderer.render(world.scene, world.camera);
 function frame(t) {
@@ -52,10 +53,11 @@ async function boot() {
     fail = 'Dieser Browser stellt kein WebGL bereit. Bitte in Chrome oder Safari öffnen.';
     renderer = createRenderer($('view'));
     fail = 'Beim Start ist ein Fehler aufgetreten. Bitte die Seite neu laden.';
-    mud = new MudField(1, 2);
-    world = createWorld(mud);
+    mud = new MudField(MUD_TILES);
+    world = createWorld(mud, { anchors: ANCHORS });
     car = new Vehicle(mud, world.obstacles, world.anchors);
-    initUI({ car, mud, models: world.models });
+    trip = new Trip();
+    initUI({ car, mud, trip, models: world.models });
   } catch (e) { $('msg').textContent = fail; throw e; }
 
   document.addEventListener('visibilitychange', () => { release(); car.winch.detach(); hud(car); lastT = 0; });
@@ -63,8 +65,8 @@ async function boot() {
   new ResizeObserver(() => { sizeDirty = true; }).observe($('view'));
   resize(); snapCam(car); hud(car);
   $('msg').hidden = true;
-  toast('Mit etwa 30 % Gas in die linke Spur der Grube');
-  if (location.hash === '#test') window.__t = { car, mud, advance, touch, cam, render };
+  toast('Folge dem Forstweg zur Hütte. Kein Zeitdruck.', 5000);
+  if (location.hash === '#test') window.__t = { car, mud, trip, world, renderer, advance, touch, cam, render };
   else requestAnimationFrame(frame);
 }
 boot();

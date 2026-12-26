@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#8f918a">
+<meta name="theme-color" content="#b8aa8d">
 <link rel="stylesheet" href="./style.css">
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
@@ -46,6 +46,10 @@
   </div>
 </div>
 <div id="toast" role="status"></div>
+<div id="arrive" role="status" hidden>
+  <p><b>An der Forsthütte angekommen.</b>Motor aus, kurz durchatmen.</p>
+  <button id="goOn">Weiterfahren</button><button id="again">Neustart</button>
+</div>
 <div id="turn"><div>Für dieses Spiel bitte das Handy quer halten.</div><button id="turnOk">Trotzdem hochkant spielen</button></div>
 <div id="msg">Gelände wird geladen …</div>
 <script>
