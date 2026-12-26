@@ -1,26 +1,109 @@
 /* =====================================================================
    Fahrphysik – komplett ohne Three.js: Federung, Radlast, Schlupf,
-   Sperre, Low-Range, Bodenfreiheit.
+   Sperre, Low-Range, Bodenfreiheit, Seilwinde.
    ===================================================================== */
-import { TUNE, CARS, LOW_RATIO, G, clamp, lerp, smooth } from './config.js';
+import { TUNE, CARS, WINCH, LOW_RATIO, G, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0, hardHeight } from './mudpatch.js';
+
+/* ---------- Seilwinde: das Seil kann nur ziehen, nie drücken ----------
+   Anker kommen als Liste { name, x, y, z } von außen (siehe createAnchors in world.js).
+   len = abgewickelte Seillänge, dist = Abstand Abschlepppunkt → Anker.
+   len > dist: Seil hängt durch. len < dist: Seil ist gedehnt und zieht. */
+export class Winch {
+  constructor() {
+    this.x = 0; this.y = 0; this.z = 0;                      // Abschlepppunkt in der Welt
+    this.setAnchors([]);
+  }
+  setAnchors(list) { this.anchors = list; this.tried = new Uint8Array(list.length); this.detach(); }
+  /* Trennt sofort und vollständig. Ein noch gehaltener Knopf zieht erst nach erneutem Drücken. */
+  detach() {
+    this.anchor = null; this.next = null; this.tried.fill(0);
+    this.tension = 0; this.load = 0; this.power = 0; this.len = 0; this.dist = 0;
+    this.armed = false; this.used = false; this.lost = false; this.atEnd = false;
+  }
+  attach(car, a) {
+    this.tension = 0; this.load = 0; this.power = 0;
+    this.armed = !car.input.winch; this.used = false; this.lost = false; this.atEnd = false;
+    this.anchor = a; this.tried[this.anchors.indexOf(a)] = 1;
+    this.locate(car); this.dist = this.distTo(a); this.len = this.dist + 0.08;
+    this.scan(car);
+  }
+  /* Einhängen → nächster Anker → … → lösen. Nach dem Ziehen löst der nächste Tipp sofort. */
+  cycle(car) {
+    this.scan(car);
+    if (this.next) this.attach(car, this.next); else this.detach();
+    return this.anchor;
+  }
+  /* Nächster Kandidat: erst Anker im vorderen Sichtfeld, dort nah und mittig bevorzugt */
+  scan(car) {
+    this.next = null; this.locate(car);
+    if (this.anchor && this.used) return;
+    const fx = car.m[2], fz = car.m[8]; let best = 1e9;
+    for (let i = 0; i < this.anchors.length; i++) {
+      if (this.tried[i]) continue;
+      const a = this.anchors[i], d = this.distTo(a);
+      if (d > WINCH.range || d < WINCH.minDist + 0.5) continue;
+      const cos = ((a.x - this.x) * fx + (a.z - this.z) * fz) / d;
+      const score = d * (2 - cos) + (cos > 0.35 ? 0 : 100) + (d < 5 ? 20 : 0);   // sehr nahe Anker bringen kaum Weg
+      if (score < best) { best = score; this.next = a; }
+    }
+  }
+  locate(car) {
+    const m = car.m, p = car.p, y = car.towY, z = car.towZ;
+    this.x = p[0] + m[1] * y + m[2] * z; this.y = p[1] + m[4] * y + m[5] * z; this.z = p[2] + m[7] * y + m[8] * z;
+  }
+  distTo(a) { return Math.hypot(a.x - this.x, a.y - this.y, a.z - this.z); }
+
+  step(car, dt) {
+    const a = this.anchor; if (!a) return;
+    this.locate(car);
+    const d = this.dist = this.distTo(a);
+    if (d > WINCH.maxRope) { this.detach(); this.lost = true; return; }
+    const nx = (a.x - this.x) / d, ny = (a.y - this.y) / d, nz = (a.z - this.z) / d;
+    const rx = this.x - car.p[0], ry = this.y - car.p[1], rz = this.z - car.p[2], v = car.v, W = car.w;
+    const closing = (v[0] + W[1] * rz - W[2] * ry) * nx + (v[1] + W[2] * rx - W[0] * rz) * ny + (v[2] + W[0] * ry - W[1] * rx) * nz;
+
+    const held = car.input.winch > 0;
+    if (!held) { this.armed = true; this.atEnd = false; }
+    else if (this.armed && d < WINCH.minDist) { this.armed = false; this.atEnd = true; }
+    const pulling = held && this.armed;
+    this.power = clamp(this.power + (pulling ? dt / WINCH.rampUp : -dt / WINCH.rampDown), 0, 1);
+
+    const max = WINCH.pull * car.spec.mass * G, limit = max * this.power;
+    let reel = 0;
+    if (pulling) {
+      reel = this.len > d ? WINCH.takeUp : WINCH.speed * (1 - 0.75 * this.load);
+      this.len -= reel * dt;
+    } else {                                                  // Freilauf: Trommel gibt nach, etwas loses Seil bleibt
+      this.len += Math.min(0.4 * dt, Math.max(0, d * 1.006 - this.len));
+      this.len = Math.min(this.len, d + 1.2);
+    }
+    const stretch = d - this.len;
+    this.tension = stretch > 0 ? clamp(WINCH.k * stretch + WINCH.c * (reel - closing), 0, limit) : 0;
+    this.len = Math.max(this.len, d - limit / WINCH.k);       // Rutschkupplung: über der Grenzlast läuft Seil ab
+    this.load = this.tension / max;
+    if (this.load > 0.25) this.used = true;
+    if (this.tension > 0) car.force(nx * this.tension, ny * this.tension, nz * this.tension, rx, ry, rz);
+  }
+}
 
 /* ---------- Starrkörper + Raycast-Federung + Reifen ---------- */
 export class Vehicle {
-  constructor(mud, obstacles) {
-    this.mud = mud; this.obst = obstacles || [];
+  constructor(mud, obstacles, anchors) {
+    this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []);
     this.p = [0, 1, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.m = new Float64Array(9);
-    this.input = { gas: 0, brake: 0, steer: 0 };
+    this.input = { gas: 0, brake: 0, steer: 0, winch: 0 };
     this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
     this.setCar('starter'); this.place(0, -9, 0);
   }
   setCar(key) {
-    const s = this.spec = CARS[key]; this.key = key;
+    const s = this.spec = CARS[key]; this.key = key; this.winch.detach();
     if (!s.canLock) this.drive = 0;
     if (!s.canLow) this.low = false;
     const zf = s.wheelBase * (1 - s.frontShare), zr = zf - s.wheelBase, [w, l, h] = s.size;
     this.I = [s.mass * (h * h + l * l) / 13, s.mass * (w * w + l * l) / 12, s.mass * (h * h + w * w) / 11];
+    this.towY = WINCH.mount[key][0]; this.towZ = zf + WINCH.mount[key][1];
     this.wheelI = 0.055 * s.mass * s.R * s.R / 2.6;
     this.wheels = [];
     for (let n = 0; n < 4; n++) {
@@ -44,7 +127,7 @@ export class Vehicle {
   }
   surface(x, z) { return hardHeight(x, z) + this.mud.thickness(x, z); }
   place(x, z, yaw) {
-    const s = this.spec; let top = -9;
+    const s = this.spec; let top = -9; this.winch.detach();
     for (const w of this.wheels) {
       const cx = x + w.ax * Math.cos(yaw) + w.az * Math.sin(yaw), cz = z - w.ax * Math.sin(yaw) + w.az * Math.cos(yaw);
       top = Math.max(top, this.surface(cx, cz)); w.om = w.dx = w.dy = w.slipV = 0; w.gf = null;
@@ -85,7 +168,7 @@ export class Vehicle {
     } else {
       this.rev = 0; this.revT = 0;
       if (thr > 0 && vf < -0.4) brake = 0.6;
-      if (thr < 0.02 && vf < 0.2) brake = 0.7;                // hält am Hang von selbst
+      if (thr < 0.02 && vf < 0.2) brake = 0.7 * (1 - smooth(0.08, 0.3, this.winch.load));   // hält am Hang von selbst, gibt unter Windenzug frei
     }
     const dirDrive = this.rev > 0 ? -1 : 1, cmd = this.rev > 0 ? this.rev : thr;
 
@@ -243,6 +326,8 @@ export class Vehicle {
       const over = p[k] < lo ? p[k] - lo : p[k] > hi ? p[k] - hi : 0;
       if (over) this.F[k] -= over * 9000 + v[k] * 2500;
     }
+
+    this.winch.step(this, dt);
 
     /* --- Integration (halb-implizit) --- */
     const im = dt / s.mass, F = this.F, T = this.T, I = this.I;

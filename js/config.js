@@ -31,6 +31,21 @@ export const CARS = {
     muDirt: 0.84, muMud: 0.60, fade: 0.22, digMul: 1.15, tread: 1, size: [1.74, 3.9, 1.85]
   }
 };
+
+/* ---------- Seilwinde (eigener Block, unabhängig von TUNE und CARS) ---------- */
+export const WINCH = {
+  range: 18,          // m – bis hierhin lässt sich ein Anker einhängen
+  maxRope: 21,        // m – weiter reicht das Seil nicht, danach löst es sich
+  minDist: 1.6,       // m – näher zieht die Winde das Auto nicht an den Anker
+  pull: 0.8,          // größte Zugkraft als Anteil des Fahrzeuggewichts
+  speed: 0.5,         // m/s – Einholen ohne Last, unter Last langsamer
+  takeUp: 1.4,        // m/s – loses Seil aufwickeln
+  k: 40000, c: 6000,  // N/m und Ns/m – Dehnung und Dämpfung des Seils
+  rampUp: 0.9,        // s – bis die volle Zugkraft anliegt
+  rampDown: 0.12,     // s – bis nach dem Loslassen keine Kraft mehr da ist
+  mount: { starter: [-0.10, 0.74], fourby: [-0.19, 0.84] }   // Abschlepppunkt: Höhe zum Schwerpunkt, Abstand vor der Vorderachse
+};
+
 export const LOW_RATIO = 2.5;
 export const G = 9.81;
 
