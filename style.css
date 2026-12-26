@@ -1,0 +1,109 @@
+:root {
+  --panel: rgba(33, 32, 27, .74);
+  --panel-solid: #2b2a24;
+  --line: rgba(236, 230, 214, .2);
+  --text: #f1ecdf;
+  --dim: #c3bca9;
+  --amber: #f0a43a;
+  --ok: #a9c77a;
+  --bad: #ee6f4c;
+  --l: max(12px, env(safe-area-inset-left));
+  --r: max(12px, env(safe-area-inset-right));
+  --t: max(8px, env(safe-area-inset-top));
+  --b: max(12px, env(safe-area-inset-bottom));
+}
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+html, body {
+  position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden;
+  background: #a9aaa2; color: var(--text);
+  font: 500 13px/1.25 "Avenir Next", "Segoe UI", Roboto, system-ui, sans-serif;
+  touch-action: none; overscroll-behavior: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;   /* iOS vergrößert Schrift sonst im Querformat */
+}
+canvas, button, .pedal { touch-action: none; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+
+/* Anzeige links oben */
+#tele {
+  position: absolute; left: var(--l); top: var(--t); width: 190px; padding: 8px 10px 9px;
+  background: var(--panel); border-radius: 10px; pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+#status { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+#status i { width: 11px; height: 11px; border-radius: 50%; background: currentColor; flex: none; }
+#status[data-s="0"] { color: var(--ok); }
+#status[data-s="1"] { color: var(--amber); }
+#status[data-s="2"] { color: var(--bad); }
+#status span:last-child { margin-left: auto; color: var(--dim); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.row { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; margin-top: 4px; font-size: 12px; color: var(--dim); }
+.row b { color: var(--text); font-weight: 650; }
+.bar { grid-column: 1 / -1; height: 4px; margin-top: 2px; border-radius: 2px; background: rgba(255,255,255,.16); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; transform: scaleX(0); background: var(--amber); }
+#note { margin-top: 6px; font-size: 12px; color: var(--amber); min-height: 15px; white-space: nowrap; }
+
+/* Schalter rechts oben */
+#tools { position: absolute; right: var(--r); top: var(--t); display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; max-width: calc(100% - 210px - var(--l) - var(--r)); }
+.sw {
+  min-width: 58px; height: 46px; padding: 0 9px; border-radius: 10px; background: var(--panel);
+  display: flex; flex-direction: column; justify-content: center; align-items: center; line-height: 1.15;
+}
+.sw small { font-size: 11px; color: var(--dim); font-weight: 500; }
+.sw b { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.sw.on { background: var(--amber); color: #241c0e; }
+.sw.on small { color: #4a3510; }
+.sw[aria-disabled="true"] { opacity: .5; }
+.sw:active { filter: brightness(1.2); }
+
+/* Daumenbereich */
+#steer { position: absolute; left: var(--l); bottom: var(--b); display: flex; gap: 10px; }
+.big {
+  width: clamp(78px, 13vw, 108px); height: clamp(84px, 27vh, 116px); border-radius: 16px;
+  background: var(--panel); display: grid; place-items: center;
+}
+.big svg { width: 42px; height: 42px; fill: currentColor; pointer-events: none; }
+.big.down { background: var(--text); color: var(--panel-solid); }
+#drive { position: absolute; right: var(--r); bottom: var(--b); display: flex; gap: 12px; align-items: flex-end; }
+#brake { flex-direction: column; align-content: center; gap: 2px; font-weight: 700; font-size: 14px; }
+#brake small { font-size: 11px; font-weight: 500; opacity: .8; }
+#brake.down { background: var(--bad); color: #2a0f07; }
+.pedal {
+  position: relative; width: clamp(78px, 12vw, 100px); height: clamp(170px, 60vh, 270px);
+  border-radius: 16px; background: var(--panel); overflow: hidden; cursor: ns-resize;
+}
+.pedal .fill { position: absolute; inset: 0; background: var(--amber); transform-origin: 50% 100%; transform: scaleY(0); }
+.pedal .ticks { position: absolute; inset: 0; background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--line) calc(25% - 1px) 25%); }
+.pedal .grip {
+  position: absolute; left: 7px; right: 7px; bottom: 6px; height: 40px; border-radius: 10px;
+  background: var(--text); color: var(--panel-solid); display: grid; place-items: center;
+  font-weight: 750; font-size: 15px; font-variant-numeric: tabular-nums;
+}
+.pedal .cap { position: absolute; top: 9px; left: 0; right: 0; text-align: center; font-weight: 700; }
+
+#toast {
+  position: absolute; left: 50%; bottom: calc(var(--b) + 4px); transform: translateX(-50%); max-width: 38vw;
+  padding: 7px 12px; border-radius: 10px; background: var(--panel); text-align: center;
+  opacity: 0; transition: opacity .25s; pointer-events: none;
+}
+#toast.show { opacity: 1; }
+#msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; background: #8f918a; color: #23221d; font-size: 16px; }
+#turn { position: absolute; inset: 0; display: none; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(33,32,27,.88); font-size: 18px; }
+#turn button { padding: 13px 20px; border-radius: 10px; background: var(--text); color: var(--panel-solid); font-weight: 700; font-size: 15px; }
+[hidden] { display: none !important; }
+@media (orientation: portrait) {
+  #turn { display: grid; }
+  #tools { max-width: 170px; }
+  .pedal { height: 34vh; }
+  .big { width: 21vw; }
+  #steer { gap: 6px; } #drive { gap: 6px; }
+  #toast { bottom: 40vh; max-width: 80vw; }
+}
+@media (max-width: 700px) and (orientation: landscape) {
+  .sw { min-width: 50px; padding: 0 6px; }
+  #tools { gap: 4px; }
+  #tele { width: 176px; } #status { font-size: 14px; }
+  #tools { max-width: calc(100% - 188px - var(--l) - var(--r)); }
+}
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
