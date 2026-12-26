@@ -1,0 +1,28 @@
+# Project: Schlammkriecher (Mobile Offroad-Mudcrawl)
+
+## Ziel & Plattform
+- Entschleunigtes Einzelspieler-Offroad-Spiel im Stil von MudRunner (kein Arcade-Rennen).
+- Zielplattform: Smartphone im Querformat (WebGL via Three.js, später installierbar als Vollbild-PWA).
+- Hosting: GitHub Pages direkt aus dem `main`-Branch (Root).
+
+## Verbindliche Technik-Regeln
+- KEIN Build-Schritt: Kein Vite, Webpack, TypeScript oder `npm run build`. Ausschließlich reines HTML, CSS und ES-Module-JavaScript (`.js`) mit Three.js per CDN-Import-Map.
+- Bestehende Physik- und Tuning-Blöcke `TUNE` und `CARS` beibehalten und nicht stillschweigend umskalieren.
+- Zwei-Schichten-Schlammmodell (aktuell zwei 64x64-Kacheln) bleibt Single Source of Truth für Physik-Abfrage und Mesh-Verformung.
+- Mobile-First-Steuerung: `touch-action: none`, `overscroll-behavior: none`, `viewport-fit=cover`, saubere Multi-Touch-Pointer-IDs für gleichzeitiges Lenken + analoges Gaspedal.
+- Performance: Pixel-Ratio gedeckelt, adaptive Qualitätsstufen (erst Auflösung, dann Schatten), keine unnötigen Objekt-Allokationen in der Hauptschleife, Wälder/Felsen per `InstancedMesh`.
+
+## Ziel-Dateistruktur (bei Modularisierung)
+- `index.html` – Einstiegspunkt, Layout, Import-Map
+- `style.css` – Touch-HUD & Vollbild-Styling
+- `js/config.js` – `TUNE`, `CARS`, spätere Tuning-Teile
+- `js/mudpatch.js` – Zwei-Schichten-Schlamm, Verdrängung & Mesh-Update
+- `js/physics.js` – Federung, Radlast, Schlupf, Sperre, Low-Range, Bodenfreiheit
+- `js/world.js` – Strecke, Hang, Bäume, Felsen, Beleuchtung
+- `js/ui.js` – Touch-Steuerung, Kamera-Gesten, HUD, Reset
+- `js/main.js` – Game-Loop, Adaptive Quality, Bootstrapping
+
+## Arbeitsweise
+- Kleine, nachvollziehbare Änderungen pro Commit.
+- Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
+- Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.
