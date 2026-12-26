@@ -8,7 +8,7 @@
 ## Verbindliche Technik-Regeln
 - KEIN Build-Schritt: Kein Vite, Webpack, TypeScript oder `npm run build`. Ausschließlich reines HTML, CSS und ES-Module-JavaScript (`.js`) mit Three.js per CDN-Import-Map.
 - Bestehende Physik- und Tuning-Blöcke `TUNE` und `CARS` beibehalten und nicht stillschweigend umskalieren.
-- Zwei-Schichten-Schlammmodell (aktuell zwei 64x64-Kacheln) bleibt Single Source of Truth für Physik-Abfrage und Mesh-Verformung.
+- Zwei-Schichten-Schlammmodell (64x64-Kacheln nur in den Matsch-Passagen, Liste `MUD_TILES`) bleibt Single Source of Truth für Physik-Abfrage und Mesh-Verformung.
 - Mobile-First-Steuerung: `touch-action: none`, `overscroll-behavior: none`, `viewport-fit=cover`, saubere Multi-Touch-Pointer-IDs für gleichzeitiges Lenken + analoges Gaspedal.
 - Performance: Pixel-Ratio gedeckelt, adaptive Qualitätsstufen (erst Auflösung, dann Schatten), keine unnötigen Objekt-Allokationen in der Hauptschleife, Wälder/Felsen per `InstancedMesh`.
 
@@ -16,13 +16,15 @@
 - `index.html` – Einstiegspunkt, Layout, Import-Map
 - `style.css` – Touch-HUD & Vollbild-Styling
 - `js/config.js` – `TUNE`, `CARS`, spätere Tuning-Teile
+- `js/track.js` – Streckendaten ohne Three.js: Wegverlauf, Höhenfunktion, Gruben, Hindernisse, Anker, Checkpoints
 - `js/mudpatch.js` – Zwei-Schichten-Schlamm, Verdrängung & Mesh-Update
 - `js/physics.js` – Federung, Radlast, Schlupf, Sperre, Low-Range, Bodenfreiheit
-- `js/world.js` – Strecke, Hang, Bäume, Felsen, Beleuchtung
+- `js/world.js` – Darstellung: Gelände, Bäume, Felsen, Hütte, Beleuchtung
 - `js/ui.js` – Touch-Steuerung, Kamera-Gesten, HUD, Reset
 - `js/main.js` – Game-Loop, Adaptive Quality, Bootstrapping
 
 ## Arbeitsweise
 - Kleine, nachvollziehbare Änderungen pro Commit.
 - Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
+- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen (ohne Abhängigkeiten).
 - Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.
