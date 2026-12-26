@@ -15,7 +15,7 @@
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 html, body {
   position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden;
-  background: #a9aaa2; color: var(--text);
+  background: #c4b79c; color: var(--text);
   font: 500 13px/1.25 "Avenir Next", "Segoe UI", Roboto, system-ui, sans-serif;
   touch-action: none; overscroll-behavior: none;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
@@ -96,7 +96,12 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   opacity: 0; transition: opacity .25s; pointer-events: none;
 }
 #toast.show { opacity: 1; }
-#msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; background: #8f918a; color: #23221d; font-size: 16px; }
+/* Ankunft: kleine Karte in der freien Mitte, verdeckt weder Auto noch Daumenbereich */
+#arrive { position: absolute; left: 50%; top: calc(var(--t) + 62px); transform: translateX(-50%); width: max-content; max-width: 44vw; padding: 10px 12px; border-radius: 12px; background: var(--panel); text-align: center; }
+#arrive p { margin-bottom: 8px; color: var(--dim); } #arrive b { display: block; color: var(--text); font-size: 15px; }
+#arrive button { min-height: 42px; padding: 0 14px; margin: 0 3px; border-radius: 10px; background: rgba(236,230,214,.16); font-weight: 700; }
+#arrive #goOn { background: var(--text); color: var(--panel-solid); }
+#msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; background: #b8aa8d; color: #23221d; font-size: 16px; }
 #turn { position: absolute; inset: 0; display: none; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(33,32,27,.88); font-size: 18px; }
 #turn button { padding: 13px 20px; border-radius: 10px; background: var(--text); color: var(--panel-solid); font-weight: 700; font-size: 15px; }
 [hidden] { display: none !important; }
@@ -107,6 +112,7 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   .big { width: 21vw; }
   #steer { gap: 6px; } #drive { gap: 6px; }
   #toast { bottom: 40vh; max-width: 80vw; }
+  #arrive { top: 34vh; max-width: 88vw; }
 }
 @media (max-width: 700px) and (orientation: landscape) {
   .sw { min-width: 50px; padding: 0 6px; }

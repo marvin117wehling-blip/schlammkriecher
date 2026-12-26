@@ -3,30 +3,11 @@
    Einzige Quelle für Physik-Abfrage UND Mesh-Verformung.
    ===================================================================== */
 import { TUNE, clamp, lerp, smooth, rgb } from './config.js';
+import { baseHeight, pitDepth, hardHeight } from './track.js';
 
-/* ---------- Schicht 1: harter Untergrund (analytisch) ---------- */
+/* Schicht 1 (harter Untergrund) ist analytisch und steht in track.js */
 export const CELL = 0.16, N = 64, TILE = N * CELL;
-export const MUD_X0 = -5.12, MUD_Z0 = 6.4;
-
-export function baseHeight(x, z) {
-  const ax = Math.abs(x);
-  let h = 0.022 * Math.sin(x * 1.3 + z * 0.7) + 0.018 * Math.sin(z * 1.9 - x * 0.6);
-  h += 1.15 * smooth(4.5, 8.5, ax) * smooth(2, 7, z) * (1 - smooth(26, 31, z));      // Böschung neben der Grube
-  h += 2.4 * smooth(9, 26, ax) * (0.7 + 0.3 * Math.sin(z * 0.11 + x * 0.05));        // Gelände am Rand
-  h += 3.6 * smooth(30, 50, z);                                                      // Hang
-  const bumps = smooth(32, 35, z) * (1 - smooth(46, 49, z)) * smooth(0.6, 2, -x);    // rechte Hangspur: Buckelpiste
-  h += bumps * 0.09 * Math.sin(z * 2.3) * Math.sin(x * 1.7 + z * 0.35);
-  return h;
-}
-export function pitDepth(x, z) {
-  const side = 1 - smooth(3.5, 5.0, Math.abs(x));
-  if (side <= 0) return 0;
-  const deep = lerp(0.23, 0.42, smooth(1.6, -1.6, x) );                              // links flacher, rechts tief
-  const pit = deep * smooth(7.0, 9.6, z) * (1 - smooth(14.2, 18.4, z));
-  const shallow = 0.12 * smooth(16.8, 18.6, z) * (1 - smooth(24, 26.4, z));
-  return side * (pit + shallow * (1 + 0.25 * Math.sin(x * 1.1 + z * 0.8)));
-}
-export const hardHeight = (x, z) => baseHeight(x, z) - pitDepth(x, z);
+export const MUD_X0 = -5.12, MUD_Z0 = 6.4;                 // Ursprung des durchgehenden Zellrasters
 
 /* ---------- Schicht 2: verformbarer Schlamm in Kacheln ---------- */
 export class MudPatch {
@@ -41,24 +22,44 @@ export class MudPatch {
       this.hard[j * N + i] = baseHeight(x, z) - d;
       this.t0[j * N + i] = d < 0.004 ? 0 : Math.max(0, d - 0.025 * smooth(0, 0.1, d)) * (1 + 0.05 * Math.sin(x * 5.1) * Math.sin(z * 4.3));
     }
+    // Rand zum festen Gelände: rim = 0 bleibt immer unverformt, damit dort nie eine Stufe entsteht
+    this.rim = new Float32Array(N * N).fill(1); this.open = [false, false, false, false];
     this.reset();
+  }
+  /* open: Seiten ohne Nachbarkachel [-x, +x, -z, +z] */
+  setOpen(open) {
+    this.open = open;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const d = Math.min(open[0] ? i : N, open[1] ? N - 1 - i : N, open[2] ? j : N, open[3] ? N - 1 - j : N);
+      this.rim[j * N + i] = clamp((d - 1) / 4, 0, 1);
+    }
   }
   reset() { this.t.set(this.t0); this.dirty = true; }
 }
 
+/* Mehrere, auch einzeln liegende Kacheln auf einem gemeinsamen Raster.
+   coords = [[tx, tz], …], Kachel (tx, tz) beginnt bei MUD_X0 + tx·TILE / MUD_Z0 + tz·TILE. */
 export class MudField {
-  constructor(nx, nz) {
-    this.nx = nx; this.nz = nz; this.gi = nx * N; this.gj = nz * N; this.tiles = [];
-    for (let b = 0; b < nz; b++) for (let a = 0; a < nx; a++) this.tiles.push(new MudPatch(a, b));
+  constructor(coords) {
+    this.tiles = coords.map(([tx, tz]) => new MudPatch(tx, tz));
+    const X = coords.map(c => c[0]), Z = coords.map(c => c[1]);
+    this.ax = Math.min(...X); this.az = Math.min(...Z);
+    this.nx = Math.max(...X) - this.ax + 1; this.nz = Math.max(...Z) - this.az + 1;
+    this.map = new Array(this.nx * this.nz).fill(null);
+    for (const p of this.tiles) this.map[(p.tz - this.az) * this.nx + p.tx - this.ax] = p;
+    for (const { tx, tz } of this.tiles) this.at(tx, tz).setOpen([!this.at(tx - 1, tz), !this.at(tx + 1, tz), !this.at(tx, tz - 1), !this.at(tx, tz + 1)]);
   }
   reset() { for (const p of this.tiles) p.reset(); }
-  tile(i, j) { return (i < 0 || j < 0 || i >= this.gi || j >= this.gj) ? null : this.tiles[(j >> 6) * this.nx + (i >> 6)]; }
+  at(tx, tz) { const a = tx - this.ax, b = tz - this.az; return a < 0 || b < 0 || a >= this.nx || b >= this.nz ? null : this.map[b * this.nx + a]; }
+  tile(i, j) { return this.at(i >> 6, j >> 6); }
   get(i, j) { const p = this.tile(i, j); return p ? p.t[(j & 63) * N + (i & 63)] : 0; }
   get0(i, j) { const p = this.tile(i, j); return p ? p.t0[(j & 63) * N + (i & 63)] : 0; }
+  rim(i, j) { const p = this.tile(i, j); return p ? p.rim[(j & 63) * N + (i & 63)] : 0; }
   hardAt(i, j) { const p = this.tile(i, j); return p ? p.hard[(j & 63) * N + (i & 63)] : hardHeight(MUD_X0 + i * CELL, MUD_Z0 + j * CELL); }
   add(i, j, d) {
     const p = this.tile(i, j); if (!p) return 0;
     const a = i & 63, b = j & 63, k = b * N + a, old = p.t[k];
+    if (p.rim[k] === 0) return 0;
     p.t[k] = Math.max(0, old + d);
     p.dirty = true;
     // Nachbarkachel teilt Randhöhen und Randnormalen
@@ -66,7 +67,7 @@ export class MudField {
     if (a < 2 || a > 62) { const q = this.tile(a < 2 ? i - 3 : i + 3, j); if (q) q.dirty = true; }
     return p.t[k] - old;
   }
-  inside(x, z) { return x > MUD_X0 && z > MUD_Z0 && x < MUD_X0 + this.nx * TILE && z < MUD_Z0 + this.nz * TILE; }
+  inside(x, z) { return this.tile(Math.floor((x - MUD_X0) / CELL), Math.floor((z - MUD_Z0) / CELL)) !== null; }
   bilinear(x, z, fresh) {
     if (!this.inside(x, z)) return 0;
     const u = (x - MUD_X0) / CELL, v = (z - MUD_Z0) / CELL, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
@@ -122,7 +123,7 @@ export class MudField {
       const back = clamp(1 - Math.abs(lo * throwDir - hl - 1.7 * CELL) / (1.3 * CELL), 0, 1) * clamp(1 - (la - hw) / (1.6 * CELL), 0, 1);
       const w = (side + 0.35 * front) * vPress * TUNE.bulge + (0.45 * side + back) * vDig * 0.7;
       if (w <= 0) continue;
-      const room = clamp((this.get0(i, j) + 0.13 - this.get(i, j)) / 0.05, 0, 1) * (this.get0(i, j) > 0 ? 1 : 0.3);
+      const room = clamp((this.get0(i, j) + 0.13 - this.get(i, j)) / 0.05, 0, 1) * (this.get0(i, j) > 0 ? 1 : 0.3) * this.rim(i, j);
       if (pass === 0) sum += w * room;
       else if (sum > 1e-9 && room > 0) this.add(i, j, out * w * room / sum);
     }
@@ -137,7 +138,7 @@ export class MudField {
       const gi = p.tx * N, gj = p.tz * N;
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) for (let n = 0; n < 2; n++) {
         const a = gi + i, b = gj + j, c = a + (n ? 0 : 1), d = b + (n ? 1 : 0);
-        if (c >= this.gi || d >= this.gj) continue;
+        if (this.rim(a, b) === 0 || this.rim(c, d) === 0) continue;
         const ta = this.get(a, b), tc = this.get(c, d);
         if (ta + tc < 0.01) continue;
         const diff = this.hardAt(a, b) + ta - this.hardAt(c, d) - tc, over = Math.abs(diff) - TUNE.slump;
@@ -149,6 +150,15 @@ export class MudField {
   }
 }
 
+export const EDGE = 4;                                     // Zellen je Geländequadrat (siehe addTerrain)
+function snapEdge(P, Nn, first, step) {
+  for (let n = 0; n < N; n++) {
+    const f = (n % EDGE) / EDGE; if (!f) continue;
+    const k = (first + n * step) * 3, a = (first + (n - n % EDGE) * step) * 3, b = a + EDGE * step * 3;
+    P[k + 1] = lerp(P[a + 1], P[b + 1], f);
+    for (let c = 0; c < 3; c++) Nn[k + c] = lerp(Nn[a + c], Nn[b + c], f);
+  }
+}
 /* ---------- Mesh-Update: liest direkt aus MudPatch.t (Mesh wird in world.js angelegt) ---------- */
 const MUD_FRESH = rgb(0x5f4c37), MUD_DEEP = rgb(0x33271c), MUD_HIGH = rgb(0x7a6347);
 export function refreshPatch(mud, p) {
@@ -163,6 +173,9 @@ export function refreshPatch(mud, p) {
     const lo = clamp(-d / 0.13, 0, 1), hi = clamp(d / 0.07, 0, 1);
     for (let n = 0; n < 3; n++) C[k + n] = lerp(p.dry[k + n], lerp(lerp(MUD_FRESH[n], MUD_DEEP[n], lo), MUD_HIGH[n], hi), wet);
   }
+  // Offene Ränder: das Gelände hat dort nur jeden 4. Punkt. Dazwischen auf dessen Gerade legen → keine Ritzen.
+  if (p.open[0]) snapEdge(P, Nn, 0, V); if (p.open[1]) snapEdge(P, Nn, N, V);
+  if (p.open[2]) snapEdge(P, Nn, 0, 1); if (p.open[3]) snapEdge(P, Nn, N * V, 1);
   A.position.needsUpdate = A.normal.needsUpdate = A.color.needsUpdate = true;
   p.dirty = false;
 }

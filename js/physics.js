@@ -3,12 +3,28 @@
    Sperre, Low-Range, Bodenfreiheit, Seilwinde.
    ===================================================================== */
 import { TUNE, CARS, WINCH, LOW_RATIO, G, clamp, lerp, smooth } from './config.js';
-import { CELL, MUD_X0, MUD_Z0, hardHeight } from './mudpatch.js';
+import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
+import { hardHeight, edgeL, edgeR, Z_MIN, Z_MAX, OFFROAD, START } from './track.js';
+
+/* Erstes Hindernis (stehender Zylinder { x, z, r, top }), das die Strecke P0 → P1 schneidet, sonst null.
+   margin = zusätzlicher Abstand, skip = eigener Anker am Seilende */
+export function blocker(obst, x0, y0, z0, x1, y1, z1, margin, skip) {
+  const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz || 1e-9;
+  for (let n = 0; n < obst.length; n++) {
+    const o = obst[n], R = o.r + margin, ex = o.x - x0, ez = o.z - z0;
+    if ((ez < -R && ez < dz - R) || (ez > R && ez > dz + R) || (skip && o.anchor === skip)) continue;
+    const t = clamp((ex * dx + ez * dz) / L2, 0, 1), px = ex - t * dx, pz = ez - t * dz;
+    if (px * px + pz * pz < R * R && y0 + t * (y1 - y0) < o.top + margin) return o;
+  }
+  return null;
+}
 
 /* ---------- Seilwinde: das Seil kann nur ziehen, nie drücken ----------
    Anker kommen als Liste { name, x, y, z } von außen (siehe createAnchors in world.js).
    len = abgewickelte Seillänge, dist = Abstand Abschlepppunkt → Anker.
-   len > dist: Seil hängt durch. len < dist: Seil ist gedehnt und zieht. */
+   len > dist: Seil hängt durch. len < dist: Seil ist gedehnt und zieht.
+   Verdeckte Anker lassen sich nicht einhängen (hidden/hiddenBy). Gerät beim Ziehen etwas
+   ins Seil (blocked), stoppt die Winde, bis der Weg wieder frei ist. */
 export class Winch {
   constructor() {
     this.x = 0; this.y = 0; this.z = 0;                      // Abschlepppunkt in der Welt
@@ -17,12 +33,12 @@ export class Winch {
   setAnchors(list) { this.anchors = list; this.tried = new Uint8Array(list.length); this.detach(); }
   /* Trennt sofort und vollständig. Ein noch gehaltener Knopf zieht erst nach erneutem Drücken. */
   detach() {
-    this.anchor = null; this.next = null; this.tried.fill(0);
+    this.anchor = null; this.next = null; this.hidden = null; this.hiddenBy = null; this.blocked = null; this.tried.fill(0);
     this.tension = 0; this.load = 0; this.power = 0; this.len = 0; this.dist = 0;
     this.armed = false; this.used = false; this.lost = false; this.atEnd = false;
   }
   attach(car, a) {
-    this.tension = 0; this.load = 0; this.power = 0;
+    this.tension = 0; this.load = 0; this.power = 0; this.blocked = null;
     this.armed = !car.input.winch; this.used = false; this.lost = false; this.atEnd = false;
     this.anchor = a; this.tried[this.anchors.indexOf(a)] = 1;
     this.locate(car); this.dist = this.distTo(a); this.len = this.dist + 0.08;
@@ -36,16 +52,19 @@ export class Winch {
   }
   /* Nächster Kandidat: erst Anker im vorderen Sichtfeld, dort nah und mittig bevorzugt */
   scan(car) {
-    this.next = null; this.locate(car);
+    this.next = null; this.hidden = null; this.hiddenBy = null; this.locate(car);
     if (this.anchor && this.used) return;
-    const fx = car.m[2], fz = car.m[8]; let best = 1e9;
+    const fx = car.m[2], fz = car.m[8]; let best = 1e9, bestHidden = 1e9;
     for (let i = 0; i < this.anchors.length; i++) {
       if (this.tried[i]) continue;
       const a = this.anchors[i], d = this.distTo(a);
       if (d > WINCH.range || d < WINCH.minDist + 0.5) continue;
       const cos = ((a.x - this.x) * fx + (a.z - this.z) * fz) / d;
       const score = d * (2 - cos) + (cos > 0.35 ? 0 : 100) + (d < 5 ? 20 : 0);   // sehr nahe Anker bringen kaum Weg
-      if (score < best) { best = score; this.next = a; }
+      if (score >= best && score >= bestHidden) continue;
+      const o = blocker(car.obst, this.x, this.y, this.z, a.x, a.y, a.z, 0.1, a);
+      if (o) { if (score < bestHidden) { bestHidden = score; this.hidden = a; this.hiddenBy = o; } }
+      else if (score < best) { best = score; this.next = a; }
     }
   }
   locate(car) {
@@ -66,7 +85,8 @@ export class Winch {
     const held = car.input.winch > 0;
     if (!held) { this.armed = true; this.atEnd = false; }
     else if (this.armed && d < WINCH.minDist) { this.armed = false; this.atEnd = true; }
-    const pulling = held && this.armed;
+    this.blocked = blocker(car.obst, this.x, this.y, this.z, a.x, a.y, a.z, 0.02, a);
+    const pulling = held && this.armed && !this.blocked;
     this.power = clamp(this.power + (pulling ? dt / WINCH.rampUp : -dt / WINCH.rampDown), 0, 1);
 
     const max = WINCH.pull * car.spec.mass * G, limit = max * this.power;
@@ -95,7 +115,7 @@ export class Vehicle {
     this.m = new Float64Array(9);
     this.input = { gas: 0, brake: 0, steer: 0, winch: 0 };
     this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
-    this.setCar('starter'); this.place(0, -9, 0);
+    this.setCar('starter'); this.place(START.x, START.z, START.yaw);
   }
   setCar(key) {
     const s = this.spec = CARS[key]; this.key = key; this.winch.detach();
@@ -322,10 +342,10 @@ export class Vehicle {
         if (pen > 0) { const a = dx / dist, b = dz / dist, vn = v[0] * a + v[2] * b, f = Math.max(0, 60000 * pen - 5000 * vn); this.force(a * f, 0, b * f, X - p[0], 0, Z - p[2]); }
       }
     }
-    for (const [k, lo, hi] of [[0, -20, 20], [2, -16, 71]]) {
-      const over = p[k] < lo ? p[k] - lo : p[k] > hi ? p[k] - hi : 0;
-      if (over) this.F[k] -= over * 9000 + v[k] * 2500;
-    }
+    const xl = edgeL(p[2]) + OFFROAD, xr = edgeR(p[2]) - OFFROAD;
+    const ox = p[0] < xr ? p[0] - xr : p[0] > xl ? p[0] - xl : 0, oz = p[2] < Z_MIN ? p[2] - Z_MIN : p[2] > Z_MAX ? p[2] - Z_MAX : 0;
+    if (ox) this.F[0] -= ox * 9000 + v[0] * 2500;
+    if (oz) this.F[2] -= oz * 9000 + v[2] * 2500;
 
     this.winch.step(this, dt);
 
