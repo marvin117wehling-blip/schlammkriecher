@@ -1,8 +1,8 @@
 /* =====================================================================
    Darstellung: Renderer, Licht, Gelände, Schlamm-Mesh, Kulisse,
-   Fahrzeugmodelle, Schlammspritzer.
+   Fahrzeugmodelle, Schlammspritzer, Winden-Anker und Seil.
    ===================================================================== */
-import { CARS, clamp, lerp, smooth, rgb } from './config.js';
+import { CARS, WINCH, clamp, lerp, smooth, rgb } from './config.js';
 import { CELL, N, TILE, MUD_X0, MUD_Z0, hardHeight } from './mudpatch.js';
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
@@ -18,8 +18,31 @@ export function createRenderer(canvas) {
   return renderer;
 }
 
+/* ---------- Winden-Anker ----------
+   Eine Strecke beschreibt ihre Anker nur als Liste:
+     type 'post' (Holzpfosten) oder 'tree' (kräftiger Einzelbaum), name, x, z,
+     optional h = Angriffshöhe des Seils über dem Boden und r = Stammradius.
+   createWorld(mud, { anchors: MEINE_LISTE }) übernimmt Modell, Hindernis und Winde.
+   Steht der Baum schon im Wald (z. B. InstancedMesh), genügt draw: false. */
+export const TEST_ANCHORS = [
+  { type: 'post', name: 'Pfosten Einfahrt links', x: 5.7, z: 4.5 },
+  { type: 'post', name: 'Pfosten Einfahrt rechts', x: -5.7, z: 4.5 },
+  { type: 'tree', name: 'Baum Grube links', x: 5.9, z: 19 },
+  { type: 'tree', name: 'Baum Grube rechts', x: -5.9, z: 19 },
+  { type: 'post', name: 'Pfosten Ausfahrt links', x: 3.9, z: 27.5 },
+  { type: 'post', name: 'Pfosten Ausfahrt rechts', x: -3.9, z: 27.5 },
+  { type: 'post', name: 'Pfosten Hangmitte', x: 4.2, z: 41 },
+  { type: 'tree', name: 'Baum Hangkante links', x: 4.4, z: 53 },
+  { type: 'post', name: 'Pfosten Hangkante rechts', x: -3.6, z: 51 }
+];
+const ANCHOR_TYPES = { post: { h: 0.75, r: 0.17 }, tree: { h: 0.85, r: 0.26 } };
+export function createAnchors(list) {
+  return list.map(({ type = 'post', name = 'Anker', x, z, h = ANCHOR_TYPES[type].h, r = ANCHOR_TYPES[type].r, draw = true }) =>
+    ({ type, name, x, y: hardHeight(x, z) + h, z, h, r, draw }));
+}
+
 /* Baut die komplette Szene. Reihenfolge ist wichtig: rnd() liefert eine feste Zahlenfolge. */
-export function createWorld(mud) {
+export function createWorld(mud, { anchors: anchorList = TEST_ANCHORS } = {}) {
   const SKY = 0xb4b6af;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
@@ -38,8 +61,9 @@ export function createWorld(mud) {
   addTerrain(scene, grain);
   addMud(scene, mud, grain);
   addScenery(scene, obstacles);
+  const anchors = createAnchors(anchorList); addAnchors(scene, anchors, obstacles);
   const models = { starter: makeCar(scene, 'starter'), fourby: makeCar(scene, 'fourby') };
-  return { scene, camera, sun, obstacles, models, spray: makeSpray(scene) };
+  return { scene, camera, sun, obstacles, anchors, models, spray: makeSpray(scene), rope: makeRope(scene, camera) };
 }
 
 /* ---------- Geometrie-Helfer ---------- */
@@ -166,6 +190,70 @@ function addScenery(scene, obstacles) {
   const m = new THREE.Mesh(b.geo(), new THREE.MeshLambertMaterial({ vertexColors: true })); scene.add(m);
 }
 
+/* ---------- Anker: dicke Pfosten und Einzelbäume mit Gurt auf Angriffshöhe ---------- */
+function addAnchors(scene, anchors, obstacles) {
+  const b = new Build();
+  for (const { type, x, y, z, h, r, draw } of anchors) {
+    obstacles.push({ x, z, r });
+    if (!draw) continue;
+    const y0 = y - h;
+    if (type === 'tree') {
+      b.disc('y', x, y0 + 1.2, z, r * 1.15, r * 0.7, 2.8, 8, 0x54483a);
+      b.disc('y', x, y0 + 3.2, z, 1.5, 0.75, 1.7, 8, 0x4f5b45); b.disc('y', x, y0 + 4.7, z, 1.15, 0.03, 2.0, 8, 0x566349);
+    } else {
+      b.disc('y', x, y0 + 0.45, z, r, r * 0.94, 1.5, 9, 0x6f5538); b.disc('y', x, y0 + 1.22, z, r * 0.94, r * 0.7, 0.05, 9, 0xa98a5e);
+    }
+    b.disc('y', x, y, z, r * 1.17, r * 1.17, 0.13, 10, 0xc9552f);
+  }
+  if (!b.pos.length) return;
+  const m = new THREE.Mesh(b.geo(), new THREE.MeshLambertMaterial({ vertexColors: true })); m.castShadow = true; scene.add(m);
+}
+
+/* ---------- Windenseil: schmales Band zur Kamera, dazu Ringe um aktiven und nächsten Anker ---------- */
+function makeRope(scene, camera) {
+  const RN = 28, pos = new Float32Array(RN * 6), idx = [], node = new Float32Array(RN * 3);
+  for (let i = 0; i + 1 < RN; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+  const geo = new THREE.BufferGeometry(), attr = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', attr); geo.setIndex(idx);
+  const rope = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe9d9a6, side: THREE.DoubleSide }));
+  rope.frustumCulled = false; rope.visible = false; scene.add(rope);
+  const ringGeo = new THREE.RingGeometry(0.8, 1, 28);
+  const ring = (color, opacity) => { const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthTest: false, depthWrite: false, fog: false })); m.visible = false; m.renderOrder = 5; scene.add(m); return m; };
+  const active = ring(0xf0a43a, 0.85), next = ring(0xf1ecdf, 0.5);
+  const mark = (m, a) => {
+    m.visible = !!a; if (!a) return;
+    m.position.set(a.x, a.y, a.z); m.quaternion.copy(camera.quaternion);
+    m.scale.setScalar(Math.max(0.32, 0.022 * m.position.distanceTo(camera.position)));
+  };
+  let sag = 0, shown = null;
+  return function drawRope(car, dt) {
+    const w = car.winch, a = w.anchor;
+    mark(active, a); mark(next, w.load > 0 ? null : w.next);
+    rope.visible = !!a; if (!a) { shown = null; return; }
+    w.locate(car);
+    const dx = a.x - w.x, dy = a.y - w.y, dz = a.z - w.z, d = Math.hypot(dx, dy, dz) || 1;
+    // Durchhang aus der losen Seillänge (flache Parabel), gedeckelt; unter Zug null
+    const slack = Math.max(0, w.len - d), want = Math.min(Math.sqrt(0.375 * d * slack), 0.03 * d + 0.5 * slack);
+    if (shown !== a) { shown = a; sag = want; } else sag += (want - sag) * (1 - Math.exp(-dt * 9));
+    for (let i = 0; i < RN; i++) {
+      const t = i / (RN - 1), k = i * 3, x = w.x + dx * t, z = w.z + dz * t;
+      node[k] = x; node[k + 2] = z;
+      node[k + 1] = Math.max(w.y + dy * t - 4 * sag * t * (1 - t), i ? car.surface(x, z) + 0.02 : -99);   // liegt auf statt zu versinken
+    }
+    const C = camera.position;
+    for (let i = 0; i < RN; i++) {
+      const k = i * 3, p = Math.max(0, i - 1) * 3, q = Math.min(RN - 1, i + 1) * 3, o = i * 6;
+      const tx = node[q] - node[p], ty = node[q + 1] - node[p + 1], tz = node[q + 2] - node[p + 2];
+      const vx = C.x - node[k], vy = C.y - node[k + 1], vz = C.z - node[k + 2];
+      const sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx, l = Math.hypot(sx, sy, sz) || 1;
+      const f = Math.max(0.012, 0.0014 * Math.hypot(vx, vy, vz)) / l;                       // auch fern noch rund 2 Pixel breit
+      pos[o] = node[k] + sx * f; pos[o + 1] = node[k + 1] + sy * f; pos[o + 2] = node[k + 2] + sz * f;
+      pos[o + 3] = node[k] - sx * f; pos[o + 4] = node[k + 1] - sy * f; pos[o + 5] = node[k + 2] - sz * f;
+    }
+    attr.needsUpdate = true;
+  };
+}
+
 /* ---------- Fahrzeugmodelle ---------- */
 function bodyRings(st) { // [z, unten, Gürtel, oben, halbe Breite, Einzug oben]
   return st.map(([z, yb, ym, yt, w, k]) => [[-w, yb, z], [w, yb, z], [w, ym, z], [w - k, yt, z], [-w + k, yt, z], [-w, ym, z]]);
@@ -206,6 +294,9 @@ function makeCar(scene, key) {
     const sp = new Build().disc('y', 0, 0, 0, s.R, s.R, 0.22, 14, 0x272724).disc('y', 0, 0, 0, 0.2, 0.2, 0.24, 10, 0xb9b5a6);
     for (let i = 0; i < sp.pos.length; i += 3) { b.pos.push(sp.pos[i], 0.36 - sp.pos[i + 2], zr - 0.75 + sp.pos[i + 1]); b.nor.push(sp.nor[i], -sp.nor[i + 2], sp.nor[i + 1]); b.col.push(sp.col[i], sp.col[i + 1], sp.col[i + 2]); }
   }
+  // Winde: Trommelkasten und Seilfenster genau am Abschlepppunkt der Physik
+  const [ty, tz] = WINCH.mount[key];
+  b.box(0, ty, zf + tz - 0.07, 0.5, 0.15, 0.12, 0x262724); b.box(0, ty, zf + tz - 0.01, 0.2, 0.09, 0.03, 0xb9b5a6);
   // Unterboden zwischen den Rädern: genau die Fläche, die aufsitzt
   b.box(0, fb + 0.09, (zf + zr) / 2, s.track - s.W * 2 - 0.12, 0.18, s.wheelBase + 0.5, 0x33332f);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
