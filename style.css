@@ -66,6 +66,14 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 .big svg { width: 42px; height: 42px; fill: currentColor; pointer-events: none; }
 .big.down { background: var(--text); color: var(--panel-solid); }
 #drive { position: absolute; right: var(--r); bottom: var(--b); display: flex; gap: 12px; align-items: flex-end; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+#bPull { height: clamp(62px, 20vh, 88px); align-content: center; gap: 2px; font-weight: 700; font-size: 14px; }
+#bPull small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#bPull .bar { grid-column: auto; width: 54px; height: 5px; }
+#bPull.off { opacity: .55; }
+#bPull.down { background: var(--amber); color: #241c0e; }
+#bPull.down .bar { background: rgba(36,28,14,.25); } #bPull.down .bar i { background: #241c0e; }
+#bHook { position: absolute; left: var(--l); bottom: calc(var(--b) + clamp(84px, 27vh, 116px) + 12px); min-width: 112px; height: 50px; }
 #brake { flex-direction: column; align-content: center; gap: 2px; font-weight: 700; font-size: 14px; }
 #brake small { font-size: 11px; font-weight: 500; opacity: .8; }
 #brake.down { background: var(--bad); color: #2a0f07; }

@@ -5,7 +5,7 @@ import { clamp } from './config.js';
 import { hardHeight } from './mudpatch.js';
 
 export const $ = id => document.getElementById(id);
-export const touch = { left: 0, right: 0, brake: 0, gas: 0 };
+export const touch = { left: 0, right: 0, brake: 0, gas: 0, winch: 0 };
 const keys = {};
 
 /* Jedes Bedienelement merkt sich seine Finger (pointerId). Geht ein pointerup verloren
@@ -31,6 +31,14 @@ function hold(el, on) {
   el.addEventListener('pointerdown', e => { e.preventDefault(); ids.add(e.pointerId); capture(el, e.pointerId); upd(); });
   for (const n of UP) el.addEventListener(n, e => { if (ids.delete(e.pointerId)) upd(); });
   releasers.push(() => { ids.clear(); upd(); });
+}
+// Kurz tippen oder lang drücken (löst schon während des Haltens aus)
+function tapOrHold(el, ms, onTap, onLong) {
+  let t = 0, long = false;
+  el.addEventListener('pointerdown', () => { long = false; clearTimeout(t); t = setTimeout(() => { long = true; onLong(); }, ms); });
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(n, () => clearTimeout(t));
+  tap(el, () => { if (!long) onTap(); long = false; });
+  releasers.push(() => clearTimeout(t));
 }
 // Links/rechts: Daumen darf ohne Absetzen zwischen beiden Tasten gleiten.
 // Liegen mehrere Finger auf, gilt der zuletzt aufgesetzte.
@@ -92,6 +100,7 @@ export function readInput(car) {
   car.input.steer = (L ? 1 : 0) - (R ? 1 : 0);
   car.input.brake = touch.brake || keys.ArrowDown || keys.KeyS || keys.Space ? 1 : 0;
   car.input.gas = Math.max(touch.gas, keys.ArrowUp || keys.KeyW ? (keys.ShiftLeft ? 1 : 0.35) : 0);
+  car.input.winch = touch.winch || keys.KeyF ? 1 : 0;
 }
 
 /* ---------- Anzeige ---------- */
@@ -104,8 +113,20 @@ export function hud(car) {
   const cm = car.sink * 100; $('sinkV').textContent = Math.round(cm) + ' cm'; $('sinkB').style.transform = `scaleX(${clamp(cm / 40, 0, 1)})`;
   $('sinkB').style.background = car.sink > car.spec.clear ? 'var(--bad)' : 'var(--amber)';
   $('slipV').textContent = Math.round(car.slip * 100) + ' %'; $('slipB').style.transform = `scaleX(${car.slip})`; $('slipB').style.background = car.slip > 0.6 ? 'var(--bad)' : 'var(--amber)';
+  winchHud(car);
   const clog = Math.max(...car.wheels.map(w => w.clog));
-  $('note').textContent = car.state === 2 ? 'Rückwärts freifahren' : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && !car.spec.tread ? 'Reifenprofil zugeschmiert' : '';
+  $('note').textContent = car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && !car.spec.tread ? 'Reifenprofil zugeschmiert' : '';
+}
+
+function winchHud(car) {
+  const w = car.winch, on = !!w.anchor;
+  if (w.lost) { w.lost = false; toast('Seil zu kurz, Winde gelöst'); }
+  if (w.atEnd) { w.atEnd = false; toast('Am Anker angekommen'); }
+  w.scan(car);
+  label($('bHook'), w.next ? (on ? 'Nächster' : 'Einhängen') : on ? 'Lösen' : 'Kein Anker', on, !on && !w.next);
+  $('bPull').classList.toggle('off', !on);
+  $('pullV').textContent = on ? Math.round(w.dist) + ' m' : 'kein Seil';
+  $('pullB').style.transform = `scaleX(${w.load})`;
 }
 
 /* ---------- Alles verdrahten ---------- */
@@ -116,7 +137,14 @@ export function initUI({ car, mud, models }) {
 
   initSteer(); initGas(); initCamGestures();
   hold($('brake'), v => touch.brake = v);
-  addEventListener('keydown', e => { keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
+  hold($('bPull'), v => { if (v && !touch.winch && !car.winch.anchor) toast('Erst die Winde an einem Anker einhängen'); touch.winch = v; });
+  const unhook = () => { if (!car.winch.anchor) return; car.winch.detach(); hud(car); toast('Winde gelöst'); };
+  const hook = () => {
+    const had = car.winch.anchor, a = car.winch.cycle(car); hud(car);
+    toast(a ? a.name + ' · lang drücken löst' : had ? 'Winde gelöst' : 'Kein Anker in Reichweite');
+  };
+  tapOrHold($('bHook'), 450, hook, unhook);
+  addEventListener('keydown', e => { keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (e.code === 'KeyE' && !e.repeat) hook(); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
   addEventListener('keyup', e => { keys[e.code] = 0; });
   addEventListener('blur', release);
 
@@ -141,12 +169,7 @@ export function initUI({ car, mud, models }) {
   tap($('bDrive'), () => { if (!car.spec.canLock) return toast('Der Starter hat nur Frontantrieb mit offenem Diff.'); car.drive = (car.drive + 1) % 3; syncUI(); toast(['Nur Heckantrieb', 'Allrad, Achsdiffs offen', 'Allrad mit gesperrten Diffs'][car.drive]); });
   tap($('bLow'), () => { if (!car.spec.canLow) return toast('Low-Range gibt es nur im 4x4.'); car.low = !car.low; syncUI(); });
   tap($('bTyre'), () => { car.aired ^= 1; syncUI(); toast(car.aired ? 'Luft abgelassen: größere Auflage, sinkt weniger ein' : 'Straßendruck: rollt leichter, sinkt tiefer ein'); });
-  {
-    let t = 0, long = false; const b = $('bReset');
-    b.addEventListener('pointerdown', () => { long = false; t = setTimeout(() => { long = true; doReset(true); }, 650); });
-    for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, () => clearTimeout(t));
-    tap(b, () => { if (!long) doReset(false); long = false; });
-  }
+  tapOrHold($('bReset'), 650, () => doReset(false), () => doReset(true));
   if (!document.documentElement.requestFullscreen) $('bFull').hidden = true;
   tap($('bFull'), async () => {
     try {

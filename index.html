@@ -31,12 +31,16 @@
   <button class="sw" id="bFull"><small>Anzeige</small><b>Vollbild</b></button>
 </div>
 
+<button class="sw" id="bHook"><small>Winde</small><b>Einhängen</b></button>
 <div id="steer">
   <button class="big" id="bL" aria-label="Nach links lenken"><svg viewBox="0 0 24 24"><path d="M16 4v16L5 12z"/></svg></button>
   <button class="big" id="bR" aria-label="Nach rechts lenken"><svg viewBox="0 0 24 24"><path d="M8 4v16l11-8z"/></svg></button>
 </div>
 <div id="drive">
+  <div class="stack">
+  <button class="big off" id="bPull" aria-label="Winde einziehen, gedrückt halten">Ziehen<small id="pullV">kein Seil</small><span class="bar"><i id="pullB"></i></span></button>
   <button class="big" id="brake" aria-label="Bremse, im Stand rückwärts">Bremse<small>Rückwärts</small></button>
+  </div>
   <div class="pedal" id="gas" role="slider" aria-label="Gaspedal" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
     <div class="fill" id="gasF"></div><div class="ticks"></div><div class="cap">Gas</div><div class="grip" id="gasG">0</div>
   </div>
