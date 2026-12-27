@@ -19,6 +19,10 @@ export const pathYaw = z => Math.atan(pathSlope(z));
 /* Abschnitt B: schmale Ausweichspur rechts an der Senke vorbei */
 export const bypassX = z => z < 88 ? -10.24 + 2.74 * smooth(60, 84, z) : -7.5 * (1 - smooth(107, 123, z));
 
+/* Abstand zur nächsten befahrenen Spur (Weg oder Ausweichspur): bis etwa 1,5 m Erde, ab 2,9 m Wiese.
+   Gleiche Quelle für Farbe (world.js) und Rollgeräusch (audio.js). */
+export const trailDist = (x, z) => Math.min(Math.abs(x - pathX(z)) / Math.sqrt(1 + pathSlope(z) ** 2), z > 60 && z < 123 ? Math.abs(x - bypassX(z)) + 0.3 : 99);
+
 /* Die beiden engen Steilpassagen, jeweils 0–1: Abschnitt D (Hohlweg) und E (Verschränkung) */
 export const hollow = z => smooth(240, 245, z) * (1 - smooth(271, 277, z));
 export const twist = z => smooth(311, 316, z) * (1 - smooth(332, 337, z));

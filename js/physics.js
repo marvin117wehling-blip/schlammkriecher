@@ -122,7 +122,8 @@ export class Winch {
 /* ---------- Starrkörper + Raycast-Federung + Reifen ----------
    Nur für Ton, Partikel und Vibration, wirkt nicht auf die Fahrphysik zurück:
    cmd = Gasstellung am Motor, revs = Drehzahl (0–1), effort = abgerufene Kraft (0–1),
-   hit = härtester Aufprall (m/s) und rub = stärkstes Schleifen (m/s) seit dem letzten Bild, main.js setzt beide zurück. */
+   hit = härtester Aufprall (m/s) und rub = stärkstes Schleifen (m/s) seit dem letzten Bild,
+   bump = davon nur der Durchschlag der Federung. main.js setzt alle drei zurück. */
 export class Vehicle {
   constructor(mud, obstacles, anchors) {
     this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []);
@@ -161,7 +162,7 @@ export class Vehicle {
       this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false, pen: 0 });
     }
     this.steer = 0; this.rev = 0; this.revT = 0; this.belly = 0; this.bellyLoad = 0; this.stuckT = 0; this.state = 0; this.slip = 0; this.sink = 0; this.speed = 0;
-    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0;
+    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0;
   }
   /* Umbau an Ort und Stelle: Lage bleibt, nur die Höhe folgt dem neuen Fahrwerk. Das Auto steht danach still. */
   refit(key, fit) {
@@ -180,7 +181,7 @@ export class Vehicle {
     }
     this.p = [x, top + s.comH + 0.04, z]; this.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
     this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0;
-    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; for (const b of this.pts) b.pen = 0;
+    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0; for (const b of this.pts) b.pen = 0;
     this.updateMatrix();
   }
   yaw() { return Math.atan2(this.m[2], this.m[8]); }
@@ -272,7 +273,7 @@ export class Vehicle {
       let Nf = 0;
       if (c > 0 && uy > 0.2) {
         Nf = w.k * c + w.c * rateC * (rateC > 0 ? 0.75 : 1.15);
-        const over = c - s.travel; if (over > 0) { Nf += w.k * 6 * over; this.hit = Math.max(this.hit, rateC * 0.4); }   // Anschlagpuffer
+        const over = c - s.travel; if (over > 0) { Nf += w.k * 6 * over; this.hit = Math.max(this.hit, rateC * 0.4); this.bump = Math.max(this.bump, rateC * 0.4); }   // Anschlagpuffer
         const other = ws[i ^ 1]; Nf += s.arb * (c - Math.max(0, other.comp));   // Stabilisator
         Nf = clamp(Nf, 0, s.mass * G * 2);
       }
