@@ -11,7 +11,7 @@ import { createTextures } from './textures.js';
 import { createSky, tuneShadows } from './sky.js';
 import { createGround } from './ground.js';
 import { createForest, sceneryMaterials, cutFace, CROWNS, SCALE } from './forest.js';
-import { makeCar, makeContact } from './vehicles.js';
+import { makeCar, makeContact, makeTrailer } from './vehicles.js';
 import { hardHeight, groundHeight, pitDepth, hollow, twist, slabShape, pathX, edgeL, edgeR, trailDist, at, ROOTS, BANK_ROOTS, SLABS, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
@@ -52,7 +52,7 @@ export function createWorld(mud, renderer, { anchors: anchorList = [] } = {}) {
   const land = addTerrain(scene, mud, ground), pits = addMud(scene, mud, ground), wood = [], forest = createForest(THREE, scene, mats, wood);
   addBumps(scene, mats, wood); addLandmarks(scene, mats, wood);
   const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors)); addAnchors(scene, anchors, mats, wood);
-  const models = { starter: makeCar(THREE, scene, 'starter', tex, sky.glossy), fourby: makeCar(THREE, scene, 'fourby', tex, sky.glossy) }, effects = createEffects(THREE, scene);
+  const models = { starter: makeCar(THREE, scene, 'starter', tex, sky.glossy), fourby: makeCar(THREE, scene, 'fourby', tex, sky.glossy) }, effects = createEffects(THREE, scene), trailer = makeTrailer(THREE, scene, tex, sky.glossy, mats);
   /* Stufe 0 hoch, 1 mittel, 2 niedrig. Wird nur beim Wechsel gerufen, danach übersetzt Three.js die betroffenen Shader neu. */
   function setLevel(level) {
     const cast = sky.setLevel(level), low = level > 1;
@@ -63,7 +63,7 @@ export function createWorld(mud, renderer, { anchors: anchorList = [] } = {}) {
     scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
   }
   setLevel(0); boot.scene = performance.now() - t1;
-  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, effects, tex, boot, setLevel, shade: makeContact(THREE, scene, tex), rope: makeRope(scene, camera) };
+  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, trailer, effects, tex, boot, setLevel, shade: makeContact(THREE, scene, tex), rope: makeRope(scene, camera) };
 }
 
 /* ---------- Gelände: Streifen quer zum Weg, einzeln ausblendbar.

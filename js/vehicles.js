@@ -1,13 +1,14 @@
 /* =====================================================================
-   Fahrzeugmodelle: Karosserie, Fahrgastraum, Räder, Anbauteile und Kontaktschatten.
+   Fahrzeugmodelle: Karosserie, Fahrgastraum, Räder, Anbauteile, Holzanhänger und Kontaktschatten.
    Alles steht in Fahrzeugkoordinaten der Physik (Ursprung = Schwerpunkt aus CARS, x = links, y = oben, z = vorn),
    darauf stützt sich auch der Matsch (dirt.js). Maße der Räder, Achsen und der Winde kommen aus config.js.
 
    Nach Oberfläche getrennt, je Auto eine Geometrie: Lack (Klarlack), Kunststoff (matt, auch Innenraum),
    Metall, Leuchten, Scheiben. Dazu je Rad Reifen und Felge, je Achse ein Rohr.
    ===================================================================== */
-import { CARS, WINCH, clamp, lerp, smooth, rgb } from './config.js';
+import { CARS, WINCH, CARGO, TRAILER, clamp, lerp, smooth, rgb } from './config.js';
 import { Build, roundPoly } from './geo.js';
+import { cutFace, SCALE } from './forest.js';
 import { tailpipe } from './effects.js';
 import { Dirt, dirty, dirtUniforms } from './dirt.js';
 
@@ -401,28 +402,142 @@ export function makeCar(THREE, scene, key, tex, glossy) {
   return { grp, wheels, axles, setTyre, setKit, setLevel, dirt, U, spec: null };
 }
 
-/* ---------- Kontaktschatten: weiche dunkle Fläche, die sich unter dem Auto an den Boden schmiegt ----------
-   Das Bild zeigt den Wagenboden und vier satte Flecken an den Reifen. Beide Autos haben Spur und Radstand
-   fast im gleichen Verhältnis zu ihrer Größe, ein Bild passt deshalb für beide. */
-export function makeContact(THREE, scene, tex) {
-  const NX = 7, NZ = 11, pos = new Float32Array(NX * NZ * 3), uv = new Float32Array(NX * NZ * 2), idx = [], geo = new THREE.BufferGeometry(), attr = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
-  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const k = j * NX + i; uv[k * 2] = i / (NX - 1); uv[k * 2 + 1] = j / (NZ - 1); if (i < NX - 1 && j < NZ - 1) idx.push(k, k + NX, k + 1, k + 1, k + NX, k + NX + 1); }
-  geo.setAttribute('position', attr); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx);
-  const mat = new THREE.MeshBasicMaterial({ color: 0x0b0805, alphaMap: tex.contact.detail, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, side: THREE.DoubleSide });
-  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; scene.add(m);
-  return function shade(car) {
-    const s = car.spec, M = car.m, p = car.p, w = s.size[0] + 0.7, l = s.size[1] + 0.7, mid = s.wheelBase * (0.5 - s.frontShare), hx = Math.sqrt(M[0] * M[0] + M[6] * M[6]) || 1, hz = Math.sqrt(M[2] * M[2] + M[8] * M[8]) || 1;
-    let gap = 0;
-    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-      const k = (j * NX + i) * 3, a = (i / (NX - 1) - 0.5) * w, b = (j / (NZ - 1) - 0.5) * l + mid, x = p[0] + M[0] / hx * a + M[2] / hz * b, z = p[2] + M[6] / hx * a + M[8] / hz * b, y = car.surface(x, z);
-      pos[k] = x; pos[k + 1] = y + 0.02; pos[k + 2] = z; if (i === 3) gap += (p[1] + M[5] / hz * b - s.comH - y) / NZ;
+/* ---------- Holzanhänger: Stahlrahmen mit Rungen, Deichsel, Schutzblechen und Stämmen ----------
+   Das Modell steht in eigenen Koordinaten: z = 0 ist der Kugelkopf und läuft nach hinten ins Minus, y = Höhe über dem Boden im Ruhestand.
+   Maße der Achse, Räder und Kupplung kommen aus TRAILER. bark und cut sind die Materialien von Holzstapel und Wald. */
+const FRAME = 0x2b2d2c, RAIL = 0x232524, STRAP = 0xc0631a, BED = 0.535, BUNKS = [-1.3, -2.15, -2.9];
+/* Lage der Stämme [x, y, Radius]: Reihen übereinander, jede liegt in den Lücken der unteren */
+function stack(logs) {
+  const [rows, r, gap] = logs > 6 ? [[5, 4, 3], 0.114, 0.229] : [[4, 2], 0.098, 0.262], up = Math.sqrt(4 * r * r - gap * gap / 4), out = [];
+  rows.forEach((n, k) => { for (let i = 0; i < n; i++) out.push([(i - (n - 1) / 2) * gap, BED + r + k * up, r * (0.95 + 0.05 * Math.sin(i * 5 + k * 3))]); });
+  return { logs: out, rows, r, gap, up };
+}
+/* Fester Teil in vier Baugruppen. Gurte liegen über der jeweiligen Ladung */
+function buildFrame(P, cargo) {
+  const { steel, bright, lamp } = P, H = TRAILER.coupler, A = -TRAILER.axle, X = TRAILER.track / 2;
+  // Deichsel: Mittelrohr mit Kupplungsmaul über der Kugel, zwei schräge Streben zu den Längsträgern
+  steel.box(0, 0.43, -0.76, 0.075, 0.08, 1.12, FRAME); for (const e of SIDES) steel.tube([[e * 0.045, 0.43, -0.34], [e * 0.41, 0.42, -1.02], [e * 0.42, 0.42, -1.2]], 0.036, 6, FRAME);
+  bright.flat(2).loft([[0.055, 0.034, 0.035], [0.02, 0.05, 0.048], [-0.06, 0.05, 0.046], [-0.12, 0.036, 0.038], [-0.23, 0.036, 0.036]].map(([z, w, h]) => [[-w, -h * 0.5], [w, -h * 0.5], [w, h * 0.5], [w * 0.55, h], [-w * 0.55, h], [-w, h * 0.5]].map(([x, y]) => [x, H + 0.022 + y, z])), 0x8c8b86);
+  bright.tube([[0, H + 0.06, -0.05], [0, H + 0.115, -0.12], [0, H + 0.12, -0.21]], 0.012, 6, STEEL);                          // Griff der Kupplung
+  steel.tube([[0.03, H, -0.2], [0.07, H - 0.08, -0.06], [0.05, H - 0.05, 0.05]], 0.006, 4, BLACK);                            // Abreißseil
+  steel.tube([[-0.035, H + 0.05, -0.32], [-0.06, H + 0.02, -0.14], [-0.09, H - 0.02, 0.0], [-0.12, H - 0.0, 0.14]], 0.008, 5, BLACK);   // Lichtkabel
+  // Stützrad, hochgekurbelt
+  bright.tube([[0.14, 0.33, -0.62], [0.14, 0.86, -0.62]], 0.022, 8, STEEL); steel.box(0.09, 0.45, -0.62, 0.1, 0.07, 0.07, FRAME); bright.tube([[0.14, 0.86, -0.62], [0.14, 0.89, -0.62], [0.14, 0.89, -0.53]], 0.008, 5, STEEL); steel.disc('x', 0.14, 0.3, -0.64, 0.075, 0.075, 0.045, 14, BLACK);
+  // Längs- und Querträger, Rungenbänke mit Rungen
+  for (const e of SIDES) { steel.box(e * 0.42, 0.42, -2.05, 0.06, 0.09, 2.06, FRAME); steel.box(e * 0.42, 0.42, -1.015, 0.066, 0.096, 0.012, BLACK); }
+  for (const z of [-1.06, -1.72, -2.52, -3.05]) steel.box(0, 0.42, z, 0.8, 0.06, 0.05, RAIL);
+  for (const z of BUNKS) {
+    steel.box(0, 0.5, z, 1.26, 0.07, 0.08, FRAME);
+    for (const e of SIDES) { steel.box(e * 0.608, 0.55, z, 0.066, 0.17, 0.1, RAIL); steel.disc('y', e * 0.608, 0.83, z, 0.026, 0.024, 0.68, 8, FRAME); bright.disc('y', e * 0.608, 1.172, z, 0.029, 0.022, 0.014, 8, 0xb9b8b2); bright.disc('z', e * 0.608, 0.57, z + 0.056, 0.012, 0.012, 0.016, 6, STEEL); }
+  }
+  // Stirngitter schützt das Auto
+  steel.tube([[0.56, 0.47, -1.03], [0.56, 1.13, -1.03], [-0.56, 1.13, -1.03], [-0.56, 0.47, -1.03]], 0.024, 7, FRAME); for (const y of [0.68, 0.9]) steel.tube([[0.56, y, -1.03], [-0.56, y, -1.03]], 0.013, 5, RAIL); for (const x of [-0.28, 0, 0.28]) steel.tube([[x, 0.47, -1.03], [x, 1.13, -1.03]], 0.011, 5, RAIL);
+  // Schutzbleche: gewölbtes Band über dem Rad mit gebördeltem Rand, zwei Streben zum Rahmen
+  const arc = list(13, i => lerp(0.12, 0.95, i / 12) * Math.PI), Y = 0.375, R0 = 0.44;
+  for (const e of SIDES) {
+    steel.flat(1).loft(arc.map(a => [[-0.115, -0.02], [-0.115, 0.006], [-0.06, 0.014], [0.06, 0.014], [0.125, 0.004], [0.13, -0.028], [0.12, -0.028], [0.115, -0.004], [0.05, 0.004], [-0.05, 0.004]].map(([x, d]) => [e * (X + x), Y + Math.sin(a) * (R0 + d), A + Math.cos(a) * (R0 + d)])), 0x303231);
+    for (const z of [0.27, -0.27]) steel.tube([[e * 0.43, 0.44, A + z], [e * 0.6, 0.6, A + z * 1.02], [e * 0.72, Y + Math.sqrt(R0 * R0 - z * z) - 0.012, A + z]], 0.013, 5, RAIL);
+    steel.box(e * X, 0.29, A - 0.435, 0.2, 0.24, 0.01, BLACK);                                                              // Schmutzlappen
+    steel.flat(2).loft([[0.36, 0.035], [0.12, 0], [-0.12, 0], [-0.36, 0.035]].map(([z, y]) => [-0.022, 0.022].flatMap((q, k) => [[e * (0.47 + (k ? 0.025 : -0.025)), 0.335 + y - 0.02, A + z], [e * (0.47 + (k ? 0.025 : -0.025)), 0.335 + y + 0.02, A + z]]).sort((p, q) => p[0] === q[0] ? 0 : 1).map((p, i, l) => l[[0, 1, 3, 2][i]])), RAIL);   // Blattfeder
+    // Rücklichter, Dreieckrückstrahler, weiße Rückstrahler vorn, gelbe an der Seite
+    steel.box(e * 0.62, 0.43, -3.1, 0.25, 0.125, 0.04, BLACK); lamp.box(e * 0.665, 0.43, -3.125, 0.1, 0.09, 0.016, RED); lamp.box(e * 0.572, 0.455, -3.125, 0.07, 0.042, 0.016, AMBER); lamp.box(e * 0.572, 0.406, -3.125, 0.07, 0.036, 0.016, 0x8d8a84);
+    lamp.flat(2).loft([-3.095, -3.11].map(z => [[e * 0.35 + 0.07, 0.37, z], [e * 0.35 - 0.07, 0.37, z], [e * 0.35, 0.49, z]]), 0xb0140c);
+    lamp.box(e * 0.54, 0.5, -1.0, 0.055, 0.035, 0.012, 0xb8b4aa); for (const z of [-1.5, -2.7]) lamp.box(e * 0.455, 0.43, z, 0.012, 0.035, 0.08, AMBER);
+  }
+  steel.box(0, 0.42, -3.09, 1.44, 0.045, 0.03, RAIL); plate(steel, 0, 0.32, -3.1, -1, 0.34, 0.1);
+  // Spanngurte: folgen den äußeren Stämmen, Ratsche links
+  const s = stack(CARGO[cargo].logs), top = s.rows.length - 1, half = k => (s.rows[k] - 1) / 2 * s.gap, y = k => BED + s.r + k * s.up, q = s.r + 0.006;
+  for (const z of [-1.62, -2.56]) {
+    const path = [[0.5, 0.47], [half(0) + q * 0.95, y(0)]]; for (let k = 1; k <= top; k++) path.push([half(k) + q * 0.92, y(k) + q * 0.4]); path.push([half(top) + q * 0.35, y(top) + q * 0.94]);
+    const full = [...path, ...path.map(([x, h]) => [-x, h]).reverse()]; steel.flat(0).loft(full.map(([x, h]) => [[x, h, z - 0.024], [x, h, z + 0.024], [x + Math.sign(x) * 0.005, h + 0.005, z + 0.024], [x + Math.sign(x) * 0.005, h + 0.005, z - 0.024]]), STRAP);
+    bright.box(half(0) + q + 0.012, y(0) - 0.01, z, 0.03, 0.1, 0.066, STEEL);
+  }
+}
+/* Stämme: leicht krumm, jeder anders lang, Stirnseiten mit Jahresringen */
+function buildLogs(cargo) {
+  const bark = new Build(SCALE.bark), cut = new Build(), turn = p => [-p[2], p[1], p[0]];
+  stack(CARGO[cargo].logs).logs.forEach(([x, y, r], n) => {
+    const b = new Build(SCALE.bark), c = new Build(), seg = 11, l = 1.02 + 0.035 * Math.sin(n * 4.3), mid = -2.12 + 0.03 * Math.sin(n * 7.1), bow = 0.006 * Math.sin(n * 2.7), at = [-1, -0.45, 0.1, 0.55, 1];
+    // entlang x gebaut (daran richten sich Rinde und cutFace aus), dann nach z gedreht
+    b.round('x', y, -x, 1).loft(at.map(t => list(seg, i => { const a = i / seg * Math.PI * 2, k = r * (1 - 0.035 * t); return [mid + t * l, y + bow * (1 - t * t) + Math.cos(a) * k, -x + Math.sin(a) * k]; })), [0x6b5644, 0x5f4d3d, 0x75604c, 0x665646][n * 3 % 4]);
+    for (const e of SIDES) cutFace(c, 'x', mid + e * (l + 0.001), y, -x, r * (1 - 0.035 * e) * 0.975, seg, e, n % 3 ? 0xb0946c : 0xc4a67a);
+    bark.add(b, turn); cut.add(c, turn);
+  });
+  return { bark, cut };
+}
+export function makeTrailer(THREE, scene, tex, glossy, mats) {
+  const S = TRAILER, grp = new THREE.Group(), inner = new THREE.Group(), dirt = new Dirt(), U = dirtUniforms(THREE, tex, [-S.axle, -S.axle, 0.36, 0.42], [0.36, 0.62]), std = o => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
+  const steel = glossy(dirty(std({ roughness: 0.66, metalness: 0.45 }), U), 0.7), shiny = glossy(dirty(std({ roughness: 0.36, metalness: 0.85 }), U), 0.9), light = glossy(dirty(std({ roughness: 0.16, metalness: 0 }), U, null, 'LAMP'), 0.9);
+  const part = (mat, cast) => { const m = new THREE.Mesh(undefined, mat); m.castShadow = cast; m.receiveShadow = true; inner.add(m); return m; };
+  const body = part(steel, true), bright = part(shiny, false), lamps = part(light, false), logs = part(mats.bark, true), ends = part(mats.cut, false), sets = new Map();
+  grp.add(inner); grp.visible = false; scene.add(grp);
+  const load = key => {                                      // beide Ladungen entstehen beim ersten Mal und bleiben
+    if (!sets.has(key)) { const P = { steel: new Build(), bright: new Build(), lamp: new Build() }, L = buildLogs(key); buildFrame(P, key); sets.set(key, [P.steel.geo(0.75), P.bright.geo(0.75), P.lamp.geo(0.8), L.bark.geo(0.5), L.cut.geo()]); }
+    [body.geometry, bright.geometry, lamps.geometry, logs.geometry, ends.geometry] = sets.get(key); inner.position.set(0, -CARGO[key].comH, S.com);
+  };
+  load('heavy'); load('light');
+  const rb = new Build(); wheelRim(rb, 'steel', S.W, S.R); const tyre = tyreGeo(THREE, S.W, S.R, 0.5), rim = rb.geo(0.8);
+  const wheels = SIDES.map(e => {
+    const spin = new THREE.Group(), own = { smear: { value: 0 }, wheelR: { value: S.R } }, a = new THREE.Mesh(tyre, dirty(std({ roughness: 1, bumpMap: tex.tyre.detail, bumpScale: 0.012, roughnessMap: tex.tyre.detail }), U, own)), r = new THREE.Mesh(rim, glossy(dirty(std({ roughness: 0.5, metalness: 0.6 }), U, own), 0.8));
+    if (e < 0) r.rotation.y = Math.PI; a.castShadow = a.receiveShadow = r.receiveShadow = true; spin.add(a, r); grp.add(spin); return { spin, smear: own.smear };
+  });
+  // Gekröpfte Achse: zwischen den Rädern hoch, damit sie über dem Mittelsteg des Hohlwegs bleibt
+  const X = S.track / 2, ab = new Build(), axle = new THREE.Mesh(ab.tube([[X, 0, 0], [0.6, 0, 0], [0.5, 0.075, 0], [-0.5, 0.075, 0], [-0.6, 0, 0], [-X, 0, 0]], 0.032, 8, RAIL).geo(0.7), steel); axle.castShadow = true; grp.add(axle);
+  // Kugelkopf am Auto: je Auto ein eigener Träger, nur mit Anhänger zu sehen
+  const balls = {}; for (const key in S.hitch) {
+    const [y, back] = S.hitch[key], s = CARS[key], z = -s.wheelBase * s.frontShare - back, b = new Build(), g = new THREE.Mesh(undefined, shiny);
+    b.box(0, y - 0.075, z + 0.19, 0.07, 0.04, 0.42, 0x3b3b39).disc('y', 0, y - 0.04, z, 0.026, 0.018, 0.05, 10, STEEL); b.flat(1).loft([[-0.024, 0.012], [-0.017, 0.02], [0, 0.026], [0.017, 0.02], [0.025, 0.006]].map(([d, r]) => list(10, i => { const a = i / 10 * Math.PI * 2; return [Math.cos(a) * r, y + d, z + Math.sin(a) * r]; })), CHROME);
+    g.geometry = b.geo(0.7); g.visible = false; g.receiveShadow = true; scene.add(g); balls[key] = g;
+  }
+  const shade = contact(THREE, scene, tex.axle.detail);
+  /* Der Dreck rechnet je Rad in der Reihenfolge des Autos, beide Achsplätze zeigen auf dieselben zwei Räder */
+  const seen = { spec: S, speed: 0, wheels: [null, null, null, null] }; let key = '';
+  return {
+    grp, dirt, U, contact: shade.mesh,
+    draw(car, dt) {
+      const t = car.trailer, on = t.on; grp.visible = shade.mesh.visible = on; for (const k in balls) balls[k].visible = on && k === car.key; if (!on) return;
+      if (key !== t.key) { key = t.key; load(key); }
+      const ball = balls[car.key]; ball.position.set(car.p[0], car.p[1], car.p[2]); ball.quaternion.set(car.q[0], car.q[1], car.q[2], car.q[3]);
+      grp.position.set(t.p[0], t.p[1], t.p[2]); grp.quaternion.set(t.q[0], t.q[1], t.q[2], t.q[3]);
+      seen.speed = t.speed; for (let n = 0; n < 4; n++) seen.wheels[n] = t.wheels[n & 1];
+      dirt.step(seen, dt);
+      for (let n = 0; n < 2; n++) { const w = car.wheels[n + 2]; if (w.spray > 0) { const f = Math.min(1, dt * 0.012 * Math.min(w.spray, 4)); dirt.body[n] += (1 - dirt.body[n]) * f; dirt.body[n + 2] += (1 - dirt.body[n + 2]) * f; } }   // Hinterräder werfen dem Anhänger Matsch entgegen
+      U.fling.value.set(dirt.body[0], dirt.body[1], dirt.body[2], dirt.body[3]); U.fresh.value = dirt.fresh;
+      for (let n = 0; n < 2; n++) { const w = t.wheels[n], V = wheels[n]; V.spin.position.set(w.ax, w.ay - w.len, w.az); V.spin.rotation.x = w.rot; V.smear.value = dirt.tyre[n]; }
+      const l = t.wheels[0], r = t.wheels[1]; axle.position.set(0, l.ay - (l.len + r.len) / 2, l.az); axle.rotation.z = Math.atan2(r.len - l.len, S.track);
+      shade(car, t.m, t.p, 1.95, 3.9, S.com - 1.75, t.comH);
     }
-    attr.needsUpdate = true; mat.opacity = 0.68 * (1 - smooth(0.05, 0.8, gap));                                    // hebt das Auto ab, verblasst der Schatten
   };
 }
 
-/* ---------- Fahrzeugmodell an den Physikzustand angleichen ---------- */
-export function drawCar({ models, shade }, car, dt) {
+/* ---------- Kontaktschatten: weiche dunkle Fläche, die sich unter dem Auto an den Boden schmiegt ----------
+   Das Bild zeigt den Wagenboden und vier satte Flecken an den Reifen. Beide Autos haben Spur und Radstand
+   fast im gleichen Verhältnis zu ihrer Größe, ein Bild passt deshalb für beide. Der Anhänger hat ein eigenes (axle). */
+export function makeContact(THREE, scene, tex) {
+  const shade = contact(THREE, scene, tex.contact.detail);
+  return car => { const s = car.spec; shade(car, car.m, car.p, s.size[0] + 0.7, s.size[1] + 0.7, s.wheelBase * (0.5 - s.frontShare), s.comH); };
+}
+/* w, l = Größe der Fläche, mid = Versatz ihrer Mitte vor den Schwerpunkt, comH = Höhe des Schwerpunkts */
+function contact(THREE, scene, map) {
+  const NX = 7, NZ = 11, pos = new Float32Array(NX * NZ * 3), uv = new Float32Array(NX * NZ * 2), idx = [], geo = new THREE.BufferGeometry(), attr = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const k = j * NX + i; uv[k * 2] = i / (NX - 1); uv[k * 2 + 1] = j / (NZ - 1); if (i < NX - 1 && j < NZ - 1) idx.push(k, k + NX, k + 1, k + 1, k + NX, k + NX + 1); }
+  geo.setAttribute('position', attr); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x0b0805, alphaMap: map, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, side: THREE.DoubleSide });
+  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; scene.add(m);
+  function shade(car, M, p, w, l, mid, comH) {
+    const hx = Math.sqrt(M[0] * M[0] + M[6] * M[6]) || 1, hz = Math.sqrt(M[2] * M[2] + M[8] * M[8]) || 1;
+    let gap = 0;
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const k = (j * NX + i) * 3, a = (i / (NX - 1) - 0.5) * w, b = (j / (NZ - 1) - 0.5) * l + mid, x = p[0] + M[0] / hx * a + M[2] / hz * b, z = p[2] + M[6] / hx * a + M[8] / hz * b, y = car.surface(x, z);
+      pos[k] = x; pos[k + 1] = y + 0.02; pos[k + 2] = z; if (i === 3) gap += (p[1] + M[5] / hz * b - comH - y) / NZ;
+    }
+    attr.needsUpdate = true; mat.opacity = 0.68 * (1 - smooth(0.05, 0.8, gap));                                    // hebt das Auto ab, verblasst der Schatten
+  }
+  shade.mesh = m; return shade;
+}
+
+/* ---------- Fahrzeugmodell und Anhänger an den Physikzustand angleichen ---------- */
+export function drawCar({ models, shade, trailer }, car, dt) {
   const M = models[car.key], s = car.spec, U = M.U, D = M.dirt, p = car.p, q = car.q;
   if (M.spec !== s) { M.spec = s; M.setKit(car.winchSpec.pull >= WINCH.pull, s.clear >= CARS[car.key].clear); }              // nur nach einem Umbau in der Garage
   M.grp.position.set(p[0], p[1], p[2]); M.grp.quaternion.set(q[0], q[1], q[2], q[3]);
@@ -435,5 +550,5 @@ export function drawCar({ models, shade }, car, dt) {
     const l = car.wheels[a * 2], r = car.wheels[a * 2 + 1], yl = l.ay - l.len, yr = r.ay - r.len;
     M.axles[a].position.set(0, (yl + yr) / 2, l.az); M.axles[a].rotation.z = Math.atan2(yl - yr, s.track);
   }
-  shade(car);
+  shade(car); trailer.draw(car, dt);
 }
