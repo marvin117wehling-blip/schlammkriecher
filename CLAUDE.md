@@ -10,7 +10,7 @@
 - Bestehende Physik- und Tuning-Blöcke `TUNE` und `CARS` beibehalten und nicht stillschweigend umskalieren.
 - Zwei-Schichten-Schlammmodell (64x64-Kacheln nur in den Matsch-Passagen, Liste `MUD_TILES`) bleibt Single Source of Truth für Physik-Abfrage und Mesh-Verformung.
 - Mobile-First-Steuerung: `touch-action: none`, `overscroll-behavior: none`, `viewport-fit=cover`, saubere Multi-Touch-Pointer-IDs für gleichzeitiges Lenken + analoges Gaspedal.
-- Performance: Pixel-Ratio gedeckelt, adaptive Qualitätsstufen (erst Auflösung, dann Schatten), keine unnötigen Objekt-Allokationen in der Hauptschleife, Wälder/Felsen per `InstancedMesh`.
+- Performance: Pixel-Ratio gedeckelt, adaptive Qualitätsstufen (erst Auflösung und Schattenkarte, dann Klarlack, Pfützen und Bodenrelief), keine unnötigen Objekt-Allokationen in der Hauptschleife, Wälder/Felsen per `InstancedMesh`.
 
 ## Ziel-Dateistruktur (bei Modularisierung)
 - `index.html` – Einstiegspunkt, Layout, Import-Map
@@ -20,7 +20,11 @@
 - `js/track.js` – Streckendaten ohne Three.js: Wegverlauf, Höhenfunktion, Gruben, Hindernisse, Anker, Checkpoints
 - `js/mudpatch.js` – Zwei-Schichten-Schlamm, Verdrängung & Mesh-Update
 - `js/physics.js` – Federung, Radlast, Schlupf, Sperre, Low-Range, Bodenfreiheit
-- `js/world.js` – Darstellung: Gelände, Bäume, Felsen, Hütte, Beleuchtung
+- `js/textures.js` – prozedurale, kachelbare PBR-Texturen (einmal beim Start gerechnet). Farbbilder haben alle den linearen Mittelwert `MEAN`, den Farbton geben die Vertex-Farben vor
+- `js/sky.js` – Himmelkuppel, gebackene Umgebung für Spiegelungen (`PMREMGenerator`), Nebel, Sonne, mitgeführter Schatten je Qualitätsstufe
+- `js/ground.js` – Bodenmaterialien: Gelände, Schlamm nass bis matt, Pfützenwasser
+- `js/dirt.js` – Matsch am Auto: Aufbau je Rad (reine Rechnung) und Shader-Zusatz
+- `js/world.js` – Darstellung: Gelände, Bäume, Felsen, Hütte, Fahrzeugmodelle. `setLevel()` schaltet alle Qualitätsstufen der Grafik
 - `js/effects.js` – Partikel: Erdbrocken und Auspuffstoß (feste Pools, Drosselung je Qualitätsstufe)
 - `js/audio.js` – Ton aus reiner Web Audio API: Klangschleifen, Einzelgeräusche, Mischung, Entsperren, Stumm/Pause. Dauerklänge ohne helle Klicks, vor jedem WaveShaper Pegel unter 1
 - `js/haptics.js` – kurze Vibrationsimpulse, abschaltbar in der Garage
@@ -30,5 +34,6 @@
 ## Arbeitsweise
 - Kleine, nachvollziehbare Änderungen pro Commit.
 - Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
-- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung). Alle ohne Abhängigkeiten.
+- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung), nach Änderungen an Texturen, Nässekarte oder Matsch am Auto `node tests/grafik.mjs`. Alle ohne Abhängigkeiten.
+- Eigene Shader-Zusätze nur über `patch()` in `js/ground.js`: Fehlt eine Stelle in Three.js, erscheint eine Warnung in der Konsole. Nach Änderungen daran alle drei Stufen im Browser ansehen (`#test` in der Adresse, dann `__t.setLevel(0…2)`).
 - Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.

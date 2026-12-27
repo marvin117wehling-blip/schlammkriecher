@@ -14,7 +14,7 @@ export function tailpipe(key) {
   return key === 'starter' ? [-0.48, s.clear - s.comH + 0.09, zr - 0.6] : [-0.55, s.clear - s.comH + 0.14, zr - 0.76];
 }
 const TAIL = { starter: tailpipe('starter'), fourby: tailpipe('fourby') };
-const WET = rgb(0x3d2e20), DUST = rgb(0x8a7350);
+const WET = rgb(0x32281d), DUST = rgb(0x786850);
 
 const SMOKE_VERT = `
 attribute float size; attribute float alpha; uniform float px; varying float vA;

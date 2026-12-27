@@ -170,10 +170,11 @@ export function checkTrip(trip, car, save, haptics) {
 const showCredits = save => { $('bGarage').querySelector('b').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); };
 
 /* ---------- Garage: ruhige Vollbild-Ansicht, die Fahrt steht solange still ----------
-   onCar() baut die gewählten Teile ins Auto ein, onRestart() beginnt eine neue Fahrt am Start. */
+   onCar() baut die gewählten Teile ins Auto ein, onRestart() beginnt eine neue Fahrt am Start,
+   onWash() wäscht den Matsch ab (nur Optik) und meldet, ob es etwas zu waschen gab. */
 const garage = { open: false, at: 0, view: 'parts' };
 export const inGarage = () => garage.open;
-function initGarage(car, save, sound, haptics, onCar, onRestart) {
+function initGarage(car, save, sound, haptics, onCar, onRestart, onWash) {
   const body = $('gBody');
   const btn = (act, text, small = '', cls = '', off = false) => `<button data-a="${act}" class="${cls}" aria-disabled="${off}">${text}${small ? `<small>${small}</small>` : ''}</button>`;
   const price = n => save.credits >= n ? 'buy' : 'buy poor';
@@ -190,6 +191,7 @@ function initGarage(car, save, sound, haptics, onCar, onRestart) {
   }
   const VIEWS = {
     parts: () => `<h3>Fahrzeuge</h3><div class="grid">${Object.keys(SHOP).map(carCard).join('')}</div>
+      <div class="more">${btn('wash', 'Auto waschen')}</div>
       <h3>Teile für: ${car.spec.label}</h3><div class="grid">${CAR_PARTS.map(partCard).join('')}</div>
       <h3>Für alle Fahrzeuge</h3><div class="grid">${SHARED_PARTS.map(partCard).join('')}</div>
       <h3>Fortschritt</h3><p class="text">Ankünfte an der Hütte: ${save.data.goals}. Weitester Checkpoint: ${save.data.best ? `${CHECKPOINTS[save.data.best - 1].name} (${save.data.best} von ${CHECKPOINTS.length})` : 'noch keiner'}.${save.saved ? '' : ' <b>Dieser Browser speichert nichts dauerhaft. Bitte den Spielstand als Text sichern.</b>'}</p>
@@ -218,6 +220,7 @@ function initGarage(car, save, sound, haptics, onCar, onRestart) {
     buycar: (_, key) => { if (save.buyCar(key)) { onCar(); draw(); toast(car.spec.label + ' gekauft'); } else poor(SHOP[key].price); },
     sandbox: () => { save.setSandbox(!save.sandbox); onCar(); onRestart(); draw(); toast(save.sandbox ? 'Sandbox an, neue Fahrt ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv', 3500); },
     buzz: () => { haptics.toggle(); draw(); },
+    wash: () => toast(onWash() ? 'Auto gewaschen' : 'Das Auto ist schon sauber'),
     wipe: () => { save.wipe(); onCar(); onRestart(); draw('parts'); toast('Neues Spiel gestartet'); },
     async copy() {
       const t = text(), s = t.value; let ok = false;
@@ -293,8 +296,10 @@ export function initUI({ car, mud, trip, models, save, sound, haptics }) {
     models[car.key].setTyre(s.tread);
   }
   /* Baut die Teile aus der Garage ein. Neu dazugekommene Technik ist gleich eingeschaltet. */
+  const wash = () => { for (const k in models) models[k].dirt.wash(); for (const w of car.wheels) w.clog = 0; };
   function applyCar() {
     const old = car.spec, fresh = save.car !== car.key;
+    if (fresh) wash();
     car.refit(save.car, save.loadout()); const s = car.spec;
     if (fresh || s.driveMax > old.driveMax) car.drive = s.driveMax;
     if (fresh || !old.canLow) car.low = s.canLow;
@@ -304,10 +309,10 @@ export function initUI({ car, mud, trip, models, save, sound, haptics }) {
   function doReset(all) {
     if (all) { mud.reset(); trip.reset(); save.newRun(); }
     $('arrive').hidden = true;
-    const s = trip.spot; car.place(s.x, s.z, s.yaw); for (const w of car.wheels) w.clog = 0; models[car.key].dirt.fill(0); snapCam(car);
+    const s = trip.spot; car.place(s.x, s.z, s.yaw); for (const w of car.wheels) w.clog = 0; if (all || !s.name) wash(); snapCam(car);   // am Start steht das Auto wieder sauber da, am Checkpoint bleibt es schmutzig
     toast(all ? 'Neu am Start, Schlamm geglättet' : (s.name ? 'Checkpoint ' + s.name : 'Am Start') + '. Lang drücken: ganz von vorn.', 3500);
   }
-  const openGarage = initGarage(car, save, sound, haptics, applyCar, () => doReset(true));
+  const openGarage = initGarage(car, save, sound, haptics, applyCar, () => doReset(true), () => { const dirty = !models[car.key].dirt.clean; for (const k in models) models[k].dirt.wash(); return dirty; });
   /* Hinweis auf die nächste Stufe eines Teils */
   const hint = part => { const n = save.fitted(part) + 1, s = stages(save.car, part)[n]; return s ? n <= save.owned(part) ? `${s.name} liegt in der Garage bereit.` : `${s.name} gibt es in der Garage für ${cr(s.price)}.` : ''; };
   tap($('bGarage'), openGarage);
