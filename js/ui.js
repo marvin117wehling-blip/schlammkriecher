@@ -327,7 +327,9 @@ export function initUI({ car, mud, trip, models, save, sound, haptics }) {
   const showSound = () => { const on = sound.available && !sound.muted, b = $('bSound'); b.querySelector('b').textContent = on ? 'An' : 'Aus'; b.setAttribute('aria-pressed', on); b.classList.toggle('mute', !on); };
   const flipSound = () => { if (!sound.available) toast('Ton ist in diesem Browser nicht möglich.'); else toast(sound.toggle() ? 'Ton an' : 'Ton aus', 1400); showSound(); };
   tap($('bSound'), flipSound); showSound();
-  if (!document.documentElement.requestFullscreen) $('bFull').hidden = true;
+  // Installiert gestartet füllt das Spiel den Schirm schon. Nur beim Start fragen: Auch der Knopf selbst schaltet display-mode auf fullscreen.
+  const installed = navigator.standalone === true || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  if (installed || !document.documentElement.requestFullscreen) $('bFull').hidden = true;
   tap($('bFull'), async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();

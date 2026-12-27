@@ -6,7 +6,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#b8aa8d">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Schlammkriecher">
+<meta name="theme-color" content="#2b2a24">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./style.css">
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
@@ -62,5 +67,11 @@
   function modulFehler() { document.getElementById('msg').textContent = 'Das Spiel konnte nicht geladen werden. Bitte Internetverbindung prüfen und die Seite neu laden.'; }
 </script>
 <script type="module" src="./js/main.js" onerror="modulFehler()"></script>
+<script>
+  // Offline-Start und Installation. Ohne Service Worker läuft das Spiel genauso, nur nicht ohne Netz.
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {});
+  });
+</script>
 </body>
 </html>
