@@ -11,7 +11,8 @@
    ===================================================================== */
 import { TUNE, CARGO, TRAILER as S, G, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
-import { hardHeight } from './track.js';
+import { map } from './maps.js';
+import { wade, hullPoints } from './water.js';
 
 const SOFT = { k: 1.2e6, c: 25000, max: 40000, lost: 0.5 };  // N/m, Ns/m, N, m – ab "lost" wird der Anhänger neu angesetzt statt herangerissen
 const STOP = { k: 45000, k2: 420000, c: 4000 };              // Anschlag bei Knick und Verdrehung: Nm/rad, Nm/rad², Nms/rad
@@ -37,7 +38,7 @@ function yielding(K, im, A, x, y, z) {
 }
 
 const wheel = left => ({ left, ax: (left ? 1 : -1) * S.track / 2, ay: 0.06, az: S.com - S.axle, k: 0, c: 0, rest: 0, minLen: 0, len: 0, comp: 0, om: 0, rot: 0, dx: 0, dy: 0, gf: NaN,
-  N: 0, sink: 0, mud: 0, stand: 0, vs: 0, wx: 0, wy: 0, wz: 0 });
+  N: 0, sink: 0, mud: 0, stand: 0, vs: 0, wade: 0, wx: 0, wy: 0, wz: 0 });
 
 export class Trailer {
   constructor() {
@@ -45,19 +46,19 @@ export class Trailer {
     this.p = [0, 0, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.m = new Float64Array(9); this.I = [1, 1, 1];
     this.F = [0, 0, 0]; this.T = [0, 0, 0]; this.near = new Int32Array(24); this.nNear = 0; this.scan = 0;
     this.A = new Float64Array(9); this.B = new Float64Array(9); this.K = new Float64Array(9);
-    this.wheels = [wheel(true), wheel(false)]; this.pen = new Float64Array(BELLY.length);
+    this.wheels = [wheel(true), wheel(false)]; this.wade = 0; this.wet = 0; this.hull = []; this.pen = new Float64Array(BELLY.length);
     this.rest();
   }
   /* Nur zum Ansehen und Hören: speed = Tempo, bend = Knickwinkel, twist = Verdrehung (rad), pull = Zug an der Deichsel nach hinten,
      nose = Stützlast (N, beide geglättet), snag = Hindernis, an dem der Anhänger gerade streift, age = Sekunden seit dem Ansetzen */
   rest() {
     this.v.fill(0); this.w.fill(0); this.pen.fill(0); this.speed = 0; this.bend = 0; this.twist = 0; this.pull = 0; this.nose = 0; this.snag = null; this.snagT = 0; this.scan = 0; this.age = 0;
-    for (const w of this.wheels) { w.om = w.dx = w.dy = w.vs = w.stand = 0; w.gf = NaN; }
+    for (const w of this.wheels) { w.wade = 0; w.om = w.dx = w.dy = w.vs = w.stand = 0; w.gf = NaN; }
   }
   /* Ladung aus CARGO aufnehmen. Danach align() rufen. */
   load(key) {
     const c = CARGO[key]; this.on = !!c?.mass; this.key = this.on ? key : 'none'; this.rest(); if (!this.on) return;
-    const m = this.mass = c.mass, h = c.comH, w = 1.3, l = 2.4; this.comH = h;
+    const m = this.mass = c.mass, h = c.comH, w = 1.3, l = 2.4; this.comH = h; this.hull = hullPoints(0.5, S.clear - h, S.com - 3, S.com - 0.9);
     this.I[0] = m * (l * l + h * h) / 12; this.I[1] = m * (l * l + w * w) / 12; this.I[2] = m * (w * w + h * h) / 10;
     for (const o of this.wheels) {
       const load = m * G * S.com / S.axle / 2, stat = o.ay + h - S.R;
@@ -104,7 +105,7 @@ export class Trailer {
     this.F[0] = this.F[2] = 0; this.F[1] = -this.mass * G; this.T[0] = this.T[1] = this.T[2] = 0;
     // Im Stand löst die Bremse des Anhängers, sonst stemmen sich beide gegeneinander. Das Auto hält das Gespann.
     const slow = brake * smooth(0.02, 0.3, Math.abs(this.speed)); for (let i = 0; i < 2; i++) this.roll(this.wheels[i], car.mud, dt, slow);
-    this.frame(car, dt); this.bump(car, dt); this.couple(car, dt); this.integrate(dt); this.measure(car);
+    this.frame(car, dt); this.bump(car, dt); if (map.water.length) wade(this, this.hull, 1.1, this.mass, S.R, S.W); this.couple(car, dt); this.integrate(dt); this.measure(car);
   }
 
   /* --- Rad: Federung, Reifen und Schlamm wie beim Auto (physics.js), aber ohne Antrieb --- */
@@ -113,10 +114,10 @@ export class Trailer {
     const ax = m[0] * w.ax + m[1] * w.ay + m[2] * w.az, ay = m[3] * w.ax + m[4] * w.ay + m[5] * w.az, az = m[6] * w.ax + m[7] * w.ay + m[8] * w.az;
     let cx = p[0] + ax - ux * w.len, cz = p[2] + az - uz * w.len, fx = m[2], fy = m[5], fz = m[8];
     const fl = Math.sqrt(fx * fx + fz * fz) || 1, hx = fx / fl, hz = fz / fl, hl = S.contact / 2, hw = S.W / 2;
-    let hard = -99; for (let e = -1; e <= 1; e++) { const o = e * 0.55 * R, h = hardHeight(cx + hx * o, cz + hz * o) - (R - Math.sqrt(R * R - o * o)); if (h > hard) hard = h; }
-    const inMud = mud.inside(cx, cz), thick = inMud ? mud.footprint(cx, cz, hx, hz, hl, hw) : 0, g = Math.max(hard, hardHeight(cx, cz) + thick);
+    let hard = -99; for (let e = -1; e <= 1; e++) { const o = e * 0.55 * R, h = map.hardHeight(cx + hx * o, cz + hz * o) - (R - Math.sqrt(R * R - o * o)); if (h > hard) hard = h; }
+    const inMud = mud.inside(cx, cz), thick = inMud ? mud.footprint(cx, cz, hx, hz, hl, hw) : 0, g = Math.max(hard, map.hardHeight(cx, cz) + thick);
     w.gf = w.gf !== w.gf ? g : w.gf + (g - w.gf) * Math.min(1, dt * 45);
-    const e = 0.3; let nx = hardHeight(cx - e, cz) - hardHeight(cx + e, cz), nz = hardHeight(cx, cz - e) - hardHeight(cx, cz + e), ny = 2 * e;
+    const e = 0.3; let nx = map.hardHeight(cx - e, cz) - map.hardHeight(cx + e, cz), nz = map.hardHeight(cx, cz - e) - map.hardHeight(cx, cz + e), ny = 2 * e;
     const nl = Math.sqrt(nx * nx + ny * ny + nz * nz); nx /= nl; ny /= nl; nz /= nl;
 
     const raw = (p[1] + ay - w.gf - R / ny) / Math.max(0.3, uy), c = w.rest - raw, rate = clamp((c - w.comp) / dt, -2.5, 2.5); w.comp = c;
@@ -131,7 +132,7 @@ export class Trailer {
     const sx = ny * fz - nz * fy, sy = nz * fx - nx * fz, sz = nx * fy - ny * fx, vlo = vx * fx + vy * fy + vz * fz, vla = vx * sx + vy * sy + vz * sz, vs = vlo - w.om * R, film = w.mud = smooth(0.004, 0.05, thick);
     let Fx = 0, Fy = 0;
     if (N > 0) {
-      const K = 42000, D = 480, rel = Math.min(1, Math.abs(w.om * R) / 0.28 * dt), max = lerp(S.muDirt, S.muMud, film) * N;
+      const K = 42000, D = 480, rel = Math.min(1, Math.abs(w.om * R) / 0.28 * dt), max = lerp(map.grip ? S.muDirt * map.grip[map.floor(cx, cz)] : S.muDirt, S.muMud, film) * N;
       w.dx += vs * dt - w.dx * rel; w.dy += vla * dt - w.dy * rel; Fx = -(K * w.dx + D * vs); Fy = -(K * w.dy + D * vla);
       const mag = Math.sqrt(Fx * Fx + (Fy / (1 + 2 * w.sink)) ** 2); if (mag > max) { const f = max / mag; Fx *= f; Fy *= f; w.dx = -Fx / K; w.dy = -Fy / K; }
       this.force(nx * N + fx * Fx + sx * Fy, ny * N + fy * Fx + sy * Fy, nz * N + fz * Fx + sz * Fy, rx, ry, rz);
@@ -155,7 +156,7 @@ export class Trailer {
     const m = this.m, p = this.p, v = this.v, W = this.w, mud = car.mud, y = S.clear - this.comH;
     for (let n = 0; n < BELLY.length; n++) {
       const x = BELLY[n][0], z = S.com - BELLY[n][1], rx = m[0] * x + m[1] * y + m[2] * z, ry = m[3] * x + m[4] * y + m[5] * z, rz = m[6] * x + m[7] * y + m[8] * z;
-      const X = p[0] + rx, Y = p[1] + ry, Z = p[2] + rz, th = mud.thickness(X, Z), h = hardHeight(X, Z), pm = h + th - Y; if (pm <= 0) { this.pen[n] = 0; continue; }
+      const X = p[0] + rx, Y = p[1] + ry, Z = p[2] + rz, th = mud.thickness(X, Z), h = map.hardHeight(X, Z), pm = h + th - Y; if (pm <= 0) { this.pen[n] = 0; continue; }
       const vx = v[0] + W[1] * rz - W[2] * ry, vy = v[1] + W[2] * rx - W[0] * rz, vz = v[2] + W[0] * ry - W[1] * rx, ph = h - Y, hit = (pm - this.pen[n]) / dt * (ph > 0 ? 0.8 : 0.3); this.pen[n] = pm;
       if (hit > car.hit) car.hit = hit;
       let N = th > 0.01 ? Math.max(0, TUNE.bellyMud * pm - 700 * vy) : 0, drag = N * 0.3 + 900 * pm * (th > 0.01 ? 1 : 0);

@@ -1,7 +1,7 @@
 /* Prüfung von Garage, Speicherstand und Wirkung der Teile ohne Browser:  node tests/garage.mjs */
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as same } from 'node:util';
-import { CARS, WINCH, SHOP, SHARED, CAR_PARTS, FULL, PAY, CARGO, G, buildSpec, buildWinch } from '../js/config.js';
+import { CARS, WINCH, SHOP, SHARED, CAR_PARTS, FULL, PAY, PAYS, CARGO, cargoBonus, G, buildSpec, buildWinch } from '../js/config.js';
 import { Progress, normalize, stages } from '../js/progress.js';
 import { MudField } from '../js/mudpatch.js';
 import { Vehicle } from '../js/physics.js';
@@ -51,8 +51,23 @@ check(CARGO.none.bonus === 0 && !CARGO.none.mass && CARGO.light.bonus > 0 && CAR
   g.setSandbox(true); check(g.cargo === 'none' && g.setCargo('light') && g.reach(PAY.cp.length, true, 'light') === 0, 'Sandbox: eigene Ladung, kein Bonus'); g.setSandbox(false); check(g.cargo === 'heavy', 'Sandbox aus: gewählte Ladung ist wieder da');
   // Stand von vor dem Anhänger, wörtlich so gespeichert
   const old = '{"v":1,"credits":2345,"car":"fourby","cars":{"starter":{"own":{"tyre":2,"lift":1,"drive":0,"low":1},"fit":{"tyre":1,"lift":1,"drive":0,"low":1}},"fourby":{"own":{"tyre":1,"lift":0,"drive":0,"low":0},"fit":{"tyre":1,"lift":0,"drive":0,"low":0}}},"shared":{"own":{"air":1,"winch":1},"fit":{"air":1,"winch":0}},"paid":[1,1,1,0,0,0,0],"best":5,"goals":4}';
-  const om = new Store({ [KEY]: old }), m = new Progress(om), { cargo, ...rest } = m.data; check(cargo === 'none' && same(rest, JSON.parse(old)) && !m.notice && !(KEY + '.defekt' in om.o), 'alter Spielstand ohne Ladung: Credits, Teile und Fortschritt unverändert, Ladung leer', `${m.credits} Cr`);
+  const om = new Store({ [KEY]: old }), m = new Progress(om), { cargo, map, maps, ...rest } = m.data; check(cargo === 'none' && map === 'forst' && same(maps, { taiga: { paid: [0, 0, 0, 0, 0, 0], best: 0, goals: 0 } }) && same(rest, JSON.parse(old)) && !m.notice && !(KEY + '.defekt' in om.o), 'alter Spielstand ohne Ladung: Credits, Teile und Fortschritt unverändert, Ladung leer', `${m.credits} Cr`);
   m.setCargo('light'); const back = new Progress(new Store()); check(back.importText(m.exportText()) && back.cargo === 'light' && back.credits === 2345, 'Text-Backup nimmt die Ladung mit'); check(['x', 7, null, {}, '__proto__'].every(v => normalize({ ...JSON.parse(old), cargo: v }).cargo === 'none' && normalize({ ...JSON.parse(old), cargo: v }).credits === 2345), 'unsinnige Ladung wird leer, der Rest bleibt');
+}
+
+console.log('Karten');
+{
+  // Stand der Fassung mit Anhänger, aber noch ohne Karten
+  const old = '{"v":1,"credits":812,"car":"fourby","cars":{"starter":{"own":{"tyre":2,"lift":1,"drive":2,"low":1},"fit":{"tyre":2,"lift":1,"drive":1,"low":1}},"fourby":{"own":{"tyre":1,"lift":1,"drive":0,"low":0},"fit":{"tyre":1,"lift":0,"drive":0,"low":0}}},"shared":{"own":{"air":2,"winch":1},"fit":{"air":1,"winch":1}},"cargo":"heavy","paid":[1,1,0,0,0,0,0],"best":7,"goals":9}';
+  const st = new Store({ [KEY]: old }), m = new Progress(st), { map, maps, ...rest } = m.data; check(map === 'forst' && maps.taiga.goals === 0 && same(rest, JSON.parse(old)) && !m.notice && !(KEY + '.defekt' in st.o), 'alter Spielstand mit Ladung: alles unverändert, Karte Forstweg');
+  const T2 = PAYS.taiga, full2 = T2.cp.reduce((a, b) => a + b) + T2.goal; check(full2 >= 380 && full2 <= 450 && cps + PAY.goal === 250, 'volle Fahrt: Taiga zahlt mehr, der Forstweg wie bisher', `${full2} Cr gegen 250 Cr`);
+  check(m.setMap('taiga') && !m.setMap('mond') && !m.setMap('toString') && new Progress(st).map === 'taiga', 'Karte bleibt gespeichert, Unbekanntes wird abgelehnt');
+  m.newRun(); const c0 = m.credits; m.reach(T2.cp.length, true, 'heavy'); check(m.credits - c0 === full2 + cargoBonus(T2, 'heavy') && cargoBonus(T2, 'heavy') > CARGO.heavy.bonus && cargoBonus(PAY, 'heavy') === CARGO.heavy.bonus, 'Taiga zahlt nach eigener Liste, Holz-Bonus höher', `+${cargoBonus(T2, 'light')} und +${cargoBonus(T2, 'heavy')} Cr`);
+  check(m.data.maps.taiga.goals === 1 && m.data.maps.taiga.best === T2.cp.length && m.data.goals === 9 && same(m.data.paid, [1, 1, 0, 0, 0, 0, 0]), 'Ankünfte und bezahlte Checkpoints je Karte getrennt');
+  m.newRun(); m.reach(2); m.newRun(); check(m.reach(1) === Math.round(T2.cp[0] * T2.again) && m.data.paid[2] === 0, 'Reduzierung gilt nur auf der befahrenen Karte');
+  const back = new Progress(new Store()); check(back.importText(m.exportText()) && back.map === 'taiga' && back.data.maps.taiga.goals === 1 && back.data.goals === 9, 'Text-Backup nimmt Karte und Fahrten mit');
+  check(['x', 3, null, '__proto__', 'constructor'].every(v => normalize({ map: v }).map === 'forst') && normalize({ maps: { taiga: { paid: 'x', best: 99, goals: -1 } } }).maps.taiga.best === T2.cp.length && same(normalize({ maps: 5 }), normalize({})), 'unsinnige Karten werden zum Anfangswert');
+  m.setSandbox(true); check(m.map === 'taiga' && m.reach(3, true) === 0 && m.setMap('forst'), 'Sandbox: Karte frei wählbar, ohne Verdienst'); m.setSandbox(false); check(m.map === 'forst' && m.data.maps.taiga.goals === 1, 'Sandbox aus: Fahrten unberührt');
 }
 
 console.log('Speicherstand');

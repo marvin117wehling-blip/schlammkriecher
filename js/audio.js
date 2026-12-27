@@ -12,8 +12,8 @@
    Stumm heißt: Ausblenden, dann Context anhalten. Zu hören ist nur etwas, wenn
    entsperrt, nicht stumm geschaltet und kein Pausengrund (App-Wechsel, Garage) vorliegt.
    ===================================================================== */
-import { clamp, smooth } from './config.js';
-import { trailDist } from './track.js';
+import { FLOOR, clamp, smooth } from './config.js';
+import { map } from './maps.js';
 
 const KEY = 'schlammkriecher.ton';
 const GESTURES = ['pointerup', 'touchend', 'click', 'mousedown', 'keydown'];   // iOS und Android geben Ton erst beim Loslassen frei
@@ -100,6 +100,19 @@ const LOOPS = {
       for (let n = 0; n < N; n++) { const t = n / N, env = Math.sin(Math.PI * t) ** 2; ph += 2 * Math.PI * f0 * (1 + 0.5 * Math.sin(Math.PI * t)) / RATE; const s = n / RATE * 2 * Math.PI, rub = (0.5 + 0.5 * Math.sin(ph)) ** 3; d[(at + n) % d.length] += a * env * rub * (Math.sin(body * s) + 0.5 * Math.sin(body * 1.72 * s) + 0.2 * Math.sin(body * 2.6 * s)); }
     }
   } },
+  /* Wasser an den Rädern: weiches tiefes Rauschen mit langsamem Schwall, darin runde Gluckser. Bewusst ohne helles Zischen. */
+  stream: { sec: 6.1, fill(d) {
+    let a = 0, b = 0; seamless(d, 6000, () => { const x = rnd(-1, 1); a += 0.07 * (x - a); b += 0.07 * (a - b); return b * 3; });
+    for (let n = 0; n < d.length; n++) { const t = 2 * Math.PI * n / d.length; d[n] *= 1 + 0.3 * Math.sin(4 * t) + 0.22 * Math.sin(11 * t + 2) + 0.12 * Math.sin(23 * t + 1); }
+    for (let i = 0; i < 30; i++) {
+      const at = Math.floor(rnd(0, d.length)), N = Math.floor(rnd(0.06, 0.13) * RATE), f = rnd(170, 360), up = rnd(1.15, 1.6), amp = rnd(0.05, 0.2); let ph = 0;
+      for (let n = 0; n < N; n++) { const t = n / N; ph += 2 * Math.PI * f * Math.pow(up, t) / RATE; d[(at + n) % d.length] += amp * Math.sin(Math.PI * t) ** 2 * Math.sin(ph); }
+    }
+  } },
+  /* Lose Rundhölzer unter den Reifen: dumpfes, unregelmäßiges Poltern, jeder Schlag weich angesetzt */
+  planks: { sec: 4.7, fill(d) {
+    for (let i = 0; i < 34; i++) { const f = rnd(78, 150); knock(d, Math.floor((i + rnd(0, 0.55)) / 34 * d.length), rnd(0.35, 1), 0.009, [[f, 1, rnd(0.035, 0.06)], [f * 2.2, 0.5, 0.028], [f * 3.4, 0.16, 0.016]]); }
+  } },
   /* Untersetzung: Zahneingriff bei 200 Hz mit Seitenbändern der Wellen */
   gear: { sec: 1.5, fill(d) { tones(d, [[300, 1], [288, 0.3], [312, 0.25], [600, 0.3], [900, 0.1]], 12); } },
   /* Windenmotor: brummender Elektromotor bei 100 Hz Grundton */
@@ -165,7 +178,7 @@ export class Sound {
     this.muted = false; try { this.muted = this.store?.getItem(KEY) === 'aus'; } catch (_) { /* dann eben mit Ton */ }
     this.holds = new Set(); this.touched = false; this.timer = 0; this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
     this.rev = this.load = this.coast = this.clock = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.tight = this.flex = this.twist = 0;
-    this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false;
+    this.wash = this.logs = this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false;
     this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(4);   // letzter Stand der Schalter und Federn
   }
   get available() { return !this.broken; }
@@ -244,6 +257,8 @@ export class Sound {
     // Fester Boden: Abrollen durch zwei Tiefpässe (24 dB je Oktave, oberhalb 1 kHz bleibt nichts übrig), dazu seltene Erdklumpen
     const rg = gain(0, bus), rf2 = filter('lowpass', 200, 0.6, rg), rf = filter('lowpass', 200, 0.6, rf2); loop('earth', Math.random(), rf);
     const kg = gain(0, bus), ks = loop('pebble', Math.random(), filter('lowpass', 520, 0.6, kg));
+    // Furt und Knüppeldamm: beides tief gefiltert, auf Karten ohne Wasser und Bohlen bleiben die Regler auf null
+    const hg = gain(0, bus), hf = filter('lowpass', 300, 0.6, hg); loop('stream', Math.random(), hf); const pg = gain(0, bus), ps = loop('planks', Math.random(), filter('lowpass', 480, 0.6, pg));
     // Winde: Elektromotor und Sperrklinke, das Klicken klingt unter Last straffer
     const wg = gain(0, bus), wf = filter('lowpass', 380, 0.8, wg), ws = loop('emotor', 0, wf), cg = gain(0, bus), cf = filter('bandpass', 850, 1.6, cg), cs = loop('ratchet', 0, cf);
     // Holzanhänger: Knarzen der Ladung, sehr leise
@@ -257,6 +272,7 @@ export class Sound {
       grind: knob(gg.gain, 0.004), grindF: knob(gf.frequency, 5), squelch: knob(sg.gain, 0.004), squelchRate: knob(ss.playbackRate, 0.01, 0.12),
       suck: knob(ug.gain, 0.004, 0.12), suckRate: knob(us.playbackRate, 0.01, 0.15),
       roll: knob(rg.gain, 0.003, 0.1), rollF: knob(rf.frequency, 4, 0.12), rollF2: knob(rf2.frequency, 4, 0.12), pebble: knob(kg.gain, 0.003, 0.1), pebbleRate: knob(ks.playbackRate, 0.01, 0.15),
+      water: knob(hg.gain, 0.003, 0.14), waterF: knob(hf.frequency, 5, 0.15), planks: knob(pg.gain, 0.003, 0.08), planksRate: knob(ps.playbackRate, 0.01, 0.12),
       rub: knob(bg.gain, 0.004, 0.04), motor: knob(wg.gain, 0.003, 0.05), motorRate: knob(ws.playbackRate, 0.004, 0.12), motorCut: knob(wf.frequency, 6),
       timber: knob(tw.gain, 0.003, 0.15), timberRate: knob(ti.playbackRate, 0.01, 0.2),
       click: knob(cg.gain, 0.004, 0.03), clickRate: knob(cs.playbackRate, 0.01, 0.05), clickF: knob(cf.frequency, 8)
@@ -273,7 +289,7 @@ export class Sound {
   mix(car, dt, hit, rub, t, bump = 0) {
     // Totmann: bleibt die Spielschleife stehen, blendet der Ton von selbst aus statt zu dröhnen
     if (t - this.beat > 0.25) { this.beat = t; const g = this.guard.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1, t, 0.03); g.setTargetAtTime(0, t + 0.9, 0.08); }
-    this.motor(car, dt, t); this.ground(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.towed(car, dt, t); this.levers(car, t);
+    this.motor(car, dt, t); this.ground(car, dt, t); this.crossing(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.towed(car, dt, t); this.levers(car, t);
   }
 
   /* --- Motor: Drehzahl folgt Rädern und Gas mit Schwungmasse, Last drückt sie, öffnet Ansaugung und Auspuff und macht den Klang rauer.
@@ -308,7 +324,7 @@ export class Sound {
       suck += w.mud * smooth(0.05, 0.18, w.sink) * smooth(0.04, 0.4, spin) * (1 - smooth(1.4, 3.2, spin));   // langsam arbeitende, tiefe Räder
       if (dry < 0.02) continue;
       road += dry * Math.min(1, spin / 6.5 + 0.12 * Math.max(0, slip - 0.3)) / 4;
-      const d = trailDist(w.wx, w.wz); firm += (0.45 * (1 - smooth(1.5, 2.9, d)) + 0.15 * (1 - smooth(0.25, 0.6, Math.abs(d - 0.8)))) / 4;   // Wiese 0, Weg 0,45, Spurrille 0,6
+      const d = map.trailDist(w.wx, w.wz); firm += (0.45 * (1 - smooth(1.5, 2.9, d)) + 0.15 * (1 - smooth(0.25, 0.6, Math.abs(d - 0.8)))) / 4;   // Wiese 0, Weg 0,45, Spurrille 0,6
     }
     // Schlamm setzt schnell ein und klingt langsamer aus, der Rollklang blendet dagegen: kein Umschalten an der Kante
     const moving = Math.min(1, Math.abs(car.speed) * 2), sq = Math.min(1, squish / 3 + 0.4 * Math.min(1, car.bellyLoad) * moving), gr = Math.min(1, grind / 2.5);
@@ -321,6 +337,19 @@ export class Sound {
     const soft = 1 - 0.15 * car.aired, cut = (170 + 210 * this.road + 160 * this.firm) * soft;
     k.roll.set(this.road < 0.004 ? 0 : (0.3 + 0.5 * this.firm) * Math.sqrt(this.road) * soft, t); k.rollF.set(cut, t); k.rollF2.set(cut * 1.15, t);
     k.pebble.set(0.75 * this.firm * smooth(0.06, 0.55, this.road), t); k.pebbleRate.set(0.7 + 0.45 * this.road, t);
+  }
+
+  /* --- Wasser und Bohlen: Rauschen nach Wattiefe und Radtempo, im Stand plätschert es nur leise. Poltern je Rad auf Holz, auch am Anhänger --- */
+  crossing(car, dt, t) {
+    const k = this.k; let wash = 0, logs = 0;
+    if (map.water.length) for (let n = 0; n < 4; n++) {
+      const w = car.wheels[n], spin = Math.abs(w.om) * car.spec.R; if (w.wade > 0) wash += smooth(0.02, 0.45, w.wade) * (0.16 + 0.84 * Math.min(1, spin / 3.2)) / 4;
+      if (w.N > 50 && map.floor(w.wx, w.wz) === FLOOR.wood) logs += Math.min(1, spin / 3.5) / 4;
+    }
+    if (logs < 1 && map.water.length && car.trailer.on) for (const w of car.trailer.wheels) if (map.floor(w.wx, w.wz) === FLOOR.wood) logs += 0.12 * Math.min(1, Math.abs(car.trailer.speed) / 2.5);
+    this.wash += (wash - this.wash) * ease(dt, wash > this.wash ? 0.18 : 0.4); this.logs += (Math.min(1, logs) - this.logs) * ease(dt, 0.12);
+    k.water.set(this.wash < 0.006 ? 0 : 0.62 * Math.sqrt(this.wash), t); k.waterF.set(240 + 320 * this.wash, t);
+    k.planks.set(this.logs < 0.01 ? 0 : 0.72 * Math.sqrt(this.logs), t); k.planksRate.set(0.72 + 0.5 * this.logs, t);
   }
 
   /* --- Winde: nur solange sie wirklich arbeitet. Ein Klick je 6 cm Seil, ohne Seilweg (Kupplung rutscht) bleibt er weg --- */

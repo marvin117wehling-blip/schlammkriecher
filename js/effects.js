@@ -1,13 +1,14 @@
 /* =====================================================================
-   Partikel: Erdbrocken an durchdrehenden Rädern und dunkler Auspuffstoß.
-   Zwei feste Töpfe. Alle Zahlen liegen in einmal angelegten Feldern, lebende Partikel
+   Partikel: Erdbrocken an durchdrehenden Rädern, dunkler Auspuffstoß und auf Karten mit Wasser Gischt an den Rädern.
+   Feste Töpfe. Alle Zahlen liegen in einmal angelegten Feldern, lebende Partikel
    stehen immer vorn (0 … n − 1), ein voller Topf nimmt einfach nichts mehr an.
    ===================================================================== */
 import { CARS, clamp, lerp, rgb } from './config.js';
+import { map } from './maps.js';
 
-export const MUD_MAX = 110, SMOKE_MAX = 24;
+export const MUD_MAX = 110, SMOKE_MAX = 24, SPRAY_MAX = 150;
 /* Anteil der Partikel je Qualitätsstufe (level in main.js) */
-const LEVELS = [{ mud: 1, smoke: 1 }, { mud: 0.45, smoke: 0.5 }, { mud: 0, smoke: 0 }];
+const LEVELS = [{ mud: 1, smoke: 1, spray: 1 }, { mud: 0.45, smoke: 0.5, spray: 0.5 }, { mud: 0, smoke: 0, spray: 0.2 }];
 /* Auspuffende im Fahrzeugmodell: hinten rechts, knapp über dem Unterboden */
 export function tailpipe(key) {
   const s = CARS[key], zr = -s.wheelBase * s.frontShare;
@@ -26,7 +27,7 @@ void main() { float d = 2.0 * length(gl_PointCoord - 0.5); gl_FragColor = vec4(c
 }`;
 
 /* THREE kommt von außen, weil world.js es erst zur Laufzeit lädt */
-export function createEffects(THREE, scene) {
+export function createEffects(THREE, scene, water = false) {
   /* ---------- Erdbrocken ---------- */
   const mp = new Float32Array(MUD_MAX * 3), mv = new Float32Array(MUD_MAX * 3), life = new Float32Array(MUD_MAX), size = new Float32Array(MUD_MAX), ang = new Float32Array(MUD_MAX), spin = new Float32Array(MUD_MAX), yaw = new Float32Array(MUD_MAX);
   const clods = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshLambertMaterial(), MUD_MAX);
@@ -111,9 +112,49 @@ export function createEffects(THREE, scene) {
     }
     smoke.visible = nSmoke > 0; geo.setDrawRange(0, nSmoke); if (nSmoke) aPos.needsUpdate = aSize.needsUpdate = aAlpha.needsUpdate = true;
   }
+  const spray = water ? createSpray(THREE, scene) : null;
   return {
-    step(car, dt) { stepMud(car, dt); stepSmoke(car, dt); },
+    step(car, dt) { stepMud(car, dt); stepSmoke(car, dt); if (spray) spray.step(car, dt, q.spray); },
     setLevel(n) { q = LEVELS[clamp(n, 0, LEVELS.length - 1)]; },
-    get mud() { return nMud; }, get smoke() { return nSmoke; }
+    get mud() { return nMud; }, get smoke() { return nSmoke; }, get spray() { return spray ? spray.count : 0; }
+  };
+}
+
+/* ---------- Gischt: Tropfen und feiner Sprühnebel, nur an Rädern, die wirklich im Wasser stehen ----------
+   Menge nach Drehzahl, Fahrtempo und Wattiefe. Ein Tropfen endet an der Wasseroberfläche. */
+function createSpray(THREE, scene) {
+  const N = SPRAY_MAX, pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), size = new Float32Array(N), alpha = new Float32Array(N), base = new Float32Array(N), grow = new Float32Array(N), left = new Float32Array(N), span = new Float32Array(N);
+  const geo = new THREE.BufferGeometry(), attr = (name, a, n) => { const b = new THREE.BufferAttribute(a, n).setUsage(THREE.DynamicDrawUsage); geo.setAttribute(name, b); return b; };
+  const aPos = attr('position', pos, 3), aSize = attr('size', size, 1), aAlpha = attr('alpha', alpha, 1);
+  const mat = new THREE.ShaderMaterial({ uniforms: { px: { value: 300 }, color: { value: new THREE.Color(0xd3dcdc) } }, vertexShader: SMOKE_VERT, fragmentShader: SMOKE_FRAG, transparent: true, depthWrite: false });
+  const cloud = new THREE.Points(geo, mat); cloud.frustumCulled = false; cloud.visible = false; cloud.renderOrder = 3; geo.setDrawRange(0, 0); scene.add(cloud);
+  cloud.onBeforeRender = renderer => { mat.uniforms.px.value = renderer.domElement.height / 2; };
+  let n = 0, debt = 0;
+  function emit(car, w, power, R, W) {
+    const i = n++, k = i * 3, mist = Math.random() < 0.3, dir = Math.sign(car.speed) || 1, front = Math.random() < 0.6 ? dir : -dir, side = (w.left ? 1 : -1) * (W * 0.5 + 0.05), along = front * R * (0.5 + 0.5 * Math.random()), out = (w.left ? 1 : -1) * (0.3 + 0.9 * Math.random()) * (0.4 + power * 0.35);
+    pos[k] = w.wx + w.fx * along + w.fz * side; pos[k + 1] = map.waterLevel(w.wx, w.wz) + 0.02; pos[k + 2] = w.wz + w.fz * along - w.fx * side;
+    vel[k] = car.v[0] * 0.55 + w.fz * out + w.fx * front * 0.4 * power * Math.random(); vel[k + 1] = (0.7 + power * (0.4 + 0.6 * Math.random())) * (mist ? 0.55 : 1); vel[k + 2] = car.v[2] * 0.55 - w.fx * out + w.fz * front * 0.4 * power * Math.random();
+    span[i] = left[i] = mist ? 0.7 : 1.3; size[i] = mist ? 0.2 : 0.04 + 0.07 * Math.random() ** 2; grow[i] = mist ? 0.9 : 0; base[i] = mist ? 0.17 + 0.07 * Math.min(1, power / 3) : 0.55 + 0.35 * Math.random(); alpha[i] = base[i];
+  }
+  function feed(car, wheels, dt, share, R, W) {
+    for (let a = 0; a < wheels.length; a++) {
+      const w = wheels[a]; if (!(w.wade > 0.04)) continue;
+      const power = Math.min(4, Math.abs(car.speed) * 0.8 + Math.abs(w.vs || 0) * 0.45) * Math.min(1, w.wade * 5); if (power < 0.15) continue;
+      debt = Math.min(8, debt + power * 30 * share * dt); while (debt >= 1) { debt--; if (n < N * share) emit(car, w, power, R, W); }
+    }
+  }
+  return {
+    get count() { return n; },
+    step(car, dt, share) {
+      feed(car, car.wheels, dt, share, car.spec.R, car.spec.W);
+      for (let i = n - 1; i >= 0; i--) {
+        const k = i * 3, slow = grow[i] ? Math.exp(-dt * 2.2) : 1; left[i] -= dt; vel[k] *= slow; vel[k + 2] *= slow; vel[k + 1] = vel[k + 1] * slow - (grow[i] ? 1.6 : 9.8) * dt; size[i] += grow[i] * dt;
+        pos[k] += vel[k] * dt; pos[k + 1] += vel[k + 1] * dt; pos[k + 2] += vel[k + 2] * dt;
+        if (left[i] > 0 && (vel[k + 1] > 0 || pos[k + 1] > map.waterLevel(pos[k], pos[k + 2]) - 0.02)) { alpha[i] = base[i] * Math.min(1, left[i] / span[i] * 1.6); continue; }
+        const l = --n, b = l * 3; if (i === l) continue;     // letzter lebender rückt in die Lücke
+        for (let c = 0; c < 3; c++) { pos[k + c] = pos[b + c]; vel[k + c] = vel[b + c]; } size[i] = size[l]; alpha[i] = alpha[l]; base[i] = base[l]; grow[i] = grow[l]; left[i] = left[l]; span[i] = span[l];
+      }
+      cloud.visible = n > 0; geo.setDrawRange(0, n); if (n) aPos.needsUpdate = aSize.needsUpdate = aAlpha.needsUpdate = true;
+    }
   };
 }

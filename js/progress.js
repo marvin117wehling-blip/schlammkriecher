@@ -1,9 +1,9 @@
 /* =====================================================================
    Fortschritt – ohne Three.js und ohne DOM: Credits, gekaufte und eingebaute
-   Teile, Fahrzeuge, gewählte Ladung, erreichte Checkpoints, Speicherstand, Text-Backup, Sandbox.
-   Preise und Stufen stehen in config.js (SHOP, SHARED, PAY).
+   Teile, Fahrzeuge, gewählte Ladung und Karte, erreichte Checkpoints je Karte, Speicherstand, Text-Backup, Sandbox.
+   Preise und Stufen stehen in config.js (SHOP, SHARED, PAYS).
    ===================================================================== */
-import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, CARGO } from './config.js';
+import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, PAYS, CARGO, cargoBonus } from './config.js';
 
 const KEY = 'schlammkriecher.stand', BAK = KEY + '.vorher', BROKEN = KEY + '.defekt';
 const VERSION = 1, MAX_CREDITS = 999999, HEAD = 'SCHLAMM1';
@@ -20,7 +20,12 @@ function garageSlot(raw, key, parts) {
   return { own, fit };
 }
 /* Prüft jeden Wert einzeln: Unsinn wird durch den Anfangswert ersetzt, Unbekanntes fällt weg. {} ergibt ein neues Spiel.
-   Neue Felder brauchen deshalb keine neue VERSION: Stände von früher bekommen einfach den Anfangswert (cargo: ohne Anhänger). */
+   Neue Felder brauchen deshalb keine neue VERSION: Stände von früher bekommen einfach den Anfangswert (cargo: ohne Anhänger,
+   map: Forstweg). paid, best und goals gehören seit jeher zum Forstweg und bleiben, wo sie sind. Weitere Karten stehen in maps. */
+const record = (raw, pay) => ({
+  paid: pay.cp.map((_, n) => int(obj(obj(raw).paid)[n], 0, 1, 0)),         // seit der letzten Ankunft schon voll bezahlt
+  best: int(obj(raw).best, 0, pay.cp.length, 0), goals: int(obj(raw).goals, 0, MAX_CREDITS, 0)   // weitester Checkpoint (Anzahl), Ankünfte
+});
 export function normalize(raw) {
   const r = obj(raw), cars = {};
   for (const key in SHOP) cars[key] = key === 'starter' || obj(r.cars)[key] ? garageSlot(obj(r.cars)[key], key, CAR_PARTS) : null;
@@ -28,8 +33,9 @@ export function normalize(raw) {
     v: VERSION, credits: int(r.credits, 0, MAX_CREDITS, PAY.start), car: typeof r.car === 'string' && Object.hasOwn(cars, r.car) && cars[r.car] ? r.car : 'starter',
     cars, shared: garageSlot(r.shared, 'starter', SHARED_PARTS),
     cargo: typeof r.cargo === 'string' && Object.hasOwn(CARGO, r.cargo) ? r.cargo : 'none',
-    paid: PAY.cp.map((_, n) => int(obj(r.paid)[n], 0, 1, 0)),               // seit der letzten Ankunft schon voll bezahlt
-    best: int(r.best, 0, PAY.cp.length, 0), goals: int(r.goals, 0, MAX_CREDITS, 0)   // weitester Checkpoint (Anzahl), Ankünfte
+    ...record(r, PAY),
+    map: typeof r.map === 'string' && Object.hasOwn(PAYS, r.map) ? r.map : 'forst',
+    maps: Object.fromEntries(Object.keys(PAYS).filter(k => k !== 'forst').map(k => [k, record(obj(r.maps)[k], PAYS[k])]))
   };
 }
 function parse(text) {
@@ -105,15 +111,22 @@ export class Progress {
   get cargo() { return this.now.cargo; }
   setCargo(key) { if (!Object.hasOwn(CARGO, key)) return false; this.now.cargo = key; this.commit(); return true; }
 
+  /* Zuletzt gewählte Karte. Wie die Lautstärke eine Einstellung, deshalb gilt sie auch in der Sandbox und bleibt danach bestehen. */
+  get map() { return this.data.map; }
+  setMap(key) { if (!Object.hasOwn(PAYS, key)) return false; this.data.map = key; this.save(); return true; }
+  /* Bezahlte Checkpoints, weitester Checkpoint und Ankünfte einer Karte */
+  record(key = this.map) { return key === 'forst' ? this.data : this.data.maps[key]; }
+  get rates() { return PAYS[this.map]; }
+
   /* ---------- Verdienst ---------- */
   newRun() { this.cp = 0; this.earned = 0; }
-  /* count = Anzahl erreichter Checkpoints dieser Fahrt, goal = an der Hütte, cargo = dort noch angekuppelte Ladung. Liefert die Gutschrift. */
+  /* count = Anzahl erreichter Checkpoints dieser Fahrt, goal = am Ziel, cargo = dort noch angekuppelte Ladung. Liefert die Gutschrift. */
   reach(count, goal, cargo = 'none') {
     if (this.sandbox) return 0;
-    const d = this.data; let got = 0;
-    for (; this.cp < count; this.cp++) { got += Math.round(PAY.cp[this.cp] * (d.paid[this.cp] ? PAY.again : 1)); d.paid[this.cp] = 1; }
-    d.best = Math.max(d.best, count);
-    if (goal) { got += PAY.goal + CARGO[cargo].bonus; d.goals++; d.paid.fill(0); }
+    const d = this.data, r = this.record(), pay = this.rates; let got = 0;
+    for (; this.cp < count; this.cp++) { got += Math.round(pay.cp[this.cp] * (r.paid[this.cp] ? pay.again : 1)); r.paid[this.cp] = 1; }
+    r.best = Math.max(r.best, count);
+    if (goal) { got += pay.goal + cargoBonus(pay, cargo); r.goals++; r.paid.fill(0); }
     d.credits = Math.min(MAX_CREDITS, d.credits + got); this.earned += got; this.save();
     return got;
   }

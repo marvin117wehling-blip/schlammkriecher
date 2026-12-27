@@ -71,6 +71,8 @@ export const G = 9.81;
 /* ---------- Rechenhelfer ---------- */
 export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 export const lerp = (a, b, t) => a + (b - a) * t;
+/* Untergrund einer Karte, siehe floor() in maps.js */
+export const FLOOR = { earth: 0, gravel: 1, wood: 2, rock: 3 };
 export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 /* =====================================================================
@@ -156,6 +158,12 @@ export const buildWinch = (fit = FULL.starter) => ({ ...WINCH, ...SHARED.winch[f
    Wer ohne Ankunft neu startet, bekommt schon bezahlte Checkpoints nur zum Anteil "again" vergütet.
    Nach einer Ankunft zählt wieder alles voll. */
 export const PAY = { start: 0, cp: [10, 10, 15, 15, 30, 15, 35], goal: 120, again: 0.4 };
+
+/* Taiga & Furt: längere und härtere Fahrt, dafür mehr je Checkpoint, am Ziel und für das Holz (haul = Faktor auf CARGO.bonus) */
+export const PAY_TAIGA = { start: 0, cp: [20, 30, 25, 45, 25, 45], goal: 230, again: 0.4, haul: 1.25 };
+export const PAYS = { forst: PAY, taiga: PAY_TAIGA };        // Karte → Auszahlung
+/* Bonus für die Ladung auf einer Karte */
+export const cargoBonus = (pay, key) => Math.round(CARGO[key].bonus * (pay.haul || 1));
 
 /* ---------- Farbhelfer: sRGB-Hex → lineares RGB (0–1) ---------- */
 const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
