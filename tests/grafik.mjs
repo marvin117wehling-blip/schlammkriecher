@@ -1,5 +1,5 @@
 /* Prüft Texturen, Nässekarte und Matsch am Auto ohne Browser: node tests/grafik.mjs */
-import { SHEETS, MEAN } from '../js/textures.js';
+import { SHEETS, MEAN, NO_TILE, LEAF } from '../js/textures.js';
 import { MudField, prepareLook, refreshPatch, N } from '../js/mudpatch.js';
 import { Vehicle } from '../js/physics.js';
 import { Dirt } from '../js/dirt.js';
@@ -19,7 +19,7 @@ console.log('Texturen');
   // Naht: der Sprung über die Kachelkante darf nicht größer sein als zwischen beliebigen Nachbarn im Bild
   const seams = [];
   for (const k in all) for (const p of ['color', 'detail']) {
-    const m = all[k][p]; if (!m || k === 'contact') continue;
+    const m = all[k][p]; if (!m || NO_TILE[k]) continue;
     const { w, h, data } = m, col = (a, b) => { let s = 0; for (let y = 0; y < h; y++) for (let c = 0; c < 3; c++) s += Math.abs(data[(y * w + a) * 4 + c] - data[(y * w + b) * 4 + c]); return s / h; }, row = (a, b) => { let s = 0; for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) s += Math.abs(data[(a * w + x) * 4 + c] - data[(b * w + x) * 4 + c]); return s / w; };
     let mu = 0, mv = 0; for (let n = 0; n < w - 1; n++) mu = Math.max(mu, col(n, n + 1)); for (let n = 0; n < h - 1; n++) mv = Math.max(mv, row(n, n + 1));
     if (col(w - 1, 0) > mu * 1.05 || (k !== 'tyre' && row(h - 1, 0) > mv * 1.05)) seams.push(k + '.' + p);
@@ -28,6 +28,12 @@ console.log('Texturen');
   const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; let off = 0;
   for (const k in all) if (all[k].color) for (let c = 0; c < 3; c++) { const d = all[k].color.data; let s = 0; for (let n = c; n < d.length; n += 4) s += lin(d[n]); off = Math.max(off, Math.abs(s / (d.length / 4) - MEAN)); }
   check(off < 0.03, 'Farbbilder treffen den gemeinsamen Mittelwert', `größte Abweichung ${off.toFixed(3)} von ${MEAN}`);
+  // Blattwerk: gestanzte Fläche bleibt über die Mip-Stufen gleich, sonst dünnen Bäume in der Ferne aus. Leere Stellen behalten Farbe (keine dunklen Säume).
+  const share = (m, [u0, v0, u1, v1]) => { let on = 0, n = 0; for (let y = Math.round(v0 * m.h); y < Math.round(v1 * m.h); y++) for (let x = Math.round(u0 * m.w); x < Math.round(u1 * m.w); x++) { n++; if (m.data[(y * m.w + x) * 4 + 3] >= 128) on++; } return on / n; };
+  let thin = 0; for (const k in LEAF) { const full = share(all.foliage.mips[0], LEAF[k]); for (let l = 1; l <= 4; l++) thin = Math.max(thin, Math.abs(share(all.foliage.mips[l], LEAF[k]) - full)); }
+  check(thin < 0.08, 'Blattwerk behält in der Ferne seine Dichte', `größte Abweichung ${(thin * 100).toFixed(1)} Prozentpunkte über vier Mip-Stufen`);
+  let clear = 255, dark = 255; const F = all.foliage.color.data; for (let n = 0; n < F.length; n += 4) { clear = Math.min(clear, F[n + 3]); if (F[n + 3] < 128) dark = Math.min(dark, F[n + 1]); }
+  check(clear > 30 && all.foliage.mips.at(-1).w === 1, 'leere Stellen behalten ihre Farbe, Mip-Kette ist vollständig', `kleinste Deckung ${clear}`);
   const d = all.splat.detail.data; let hit = 0; for (let n = 0; n < d.length; n += 4) if (d[n] > 255 * 0.7) hit++;
   check(Math.abs(hit / (d.length / 4) - 0.3) < 0.03, 'Spritzer: Deckung 30 % trifft auch 30 % der Fläche', (100 * hit / (d.length / 4)).toFixed(1) + ' %');
 }

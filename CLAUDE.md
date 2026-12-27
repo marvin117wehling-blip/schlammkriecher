@@ -20,11 +20,14 @@
 - `js/track.js` – Streckendaten ohne Three.js: Wegverlauf, Höhenfunktion, Gruben, Hindernisse, Anker, Checkpoints
 - `js/mudpatch.js` – Zwei-Schichten-Schlamm, Verdrängung & Mesh-Update
 - `js/physics.js` – Federung, Radlast, Schlupf, Sperre, Low-Range, Bodenfreiheit
-- `js/textures.js` – prozedurale, kachelbare PBR-Texturen (einmal beim Start gerechnet). Farbbilder haben alle den linearen Mittelwert `MEAN`, den Farbton geben die Vertex-Farben vor
+- `js/textures.js` – prozedurale, kachelbare PBR-Texturen (einmal beim Start gerechnet). Farbbilder haben den linearen Mittelwert `MEAN`, den Farbton geben die Vertex-Farben vor. Ausnahmen stehen in `NO_TILE`: Blattwerk (`foliage`, Felder in `LEAF`, eigene Mip-Kette, damit Bäume in der Ferne nicht ausdünnen), Reifen, Schnittholz, Kontaktschatten
 - `js/sky.js` – Himmelkuppel, gebackene Umgebung für Spiegelungen (`PMREMGenerator`), Nebel, Sonne, mitgeführter Schatten je Qualitätsstufe
 - `js/ground.js` – Bodenmaterialien: Gelände, Schlamm nass bis matt, Pfützenwasser
 - `js/dirt.js` – Matsch am Auto: Aufbau je Rad (reine Rechnung) und Shader-Zusatz
-- `js/world.js` – Darstellung: Gelände, Bäume, Felsen, Hütte, Fahrzeugmodelle. `setLevel()` schaltet alle Qualitätsstufen der Grafik
+- `js/geo.js` – Baukasten für Formen ohne externe Modelle: `Build` mit `box`, `loft`, `lathe`, `tube`, `extrude`, sammelt alles in eine Geometrie je Material
+- `js/vehicles.js` – Fahrzeugmodelle, Reifen je Ausbaustufe, sichtbare Garagenteile (Winde, Dachträger, Schnorchel), Kontaktschatten. Radausschnitte in `ARCH`, Reifen misst außen genau `R` aus `CARS`, Seilöse sitzt auf `WINCH.mount`
+- `js/forest.js` – Wald und Unterholz als `InstancedMesh` je 40 m Strecke: Baumarten (`CROWNS`), Bewuchs neben der Spur (`scatter`, ohne Hindernis), Materialien der Kulisse, Dichte je Qualitätsstufe. Standorte der Bäume kommen aus `SCENERY` in `js/track.js`
+- `js/world.js` – Darstellung: Gelände, Wurzeln, Schilder, Zielhütte, Ankerbäume, Windenseil. `setLevel()` schaltet alle Qualitätsstufen der Grafik
 - `js/effects.js` – Partikel: Erdbrocken und Auspuffstoß (feste Pools, Drosselung je Qualitätsstufe)
 - `js/audio.js` – Ton aus reiner Web Audio API: Klangschleifen, Einzelgeräusche, Mischung, Entsperren, Stumm/Pause. Dauerklänge ohne helle Klicks, vor jedem WaveShaper Pegel unter 1
 - `js/haptics.js` – kurze Vibrationsimpulse, abschaltbar in der Garage
@@ -34,6 +37,7 @@
 ## Arbeitsweise
 - Kleine, nachvollziehbare Änderungen pro Commit.
 - Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
-- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung), nach Änderungen an Texturen, Nässekarte oder Matsch am Auto `node tests/grafik.mjs`. Alle ohne Abhängigkeiten.
+- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung), nach Änderungen an Texturen, Nässekarte oder Matsch am Auto `node tests/grafik.mjs`, nach Änderungen an Wald, Kamera, Reifen oder Radhäusern `node tests/wald.mjs` (Fahrkorridor, Blick der Kamera durch die echten Zweige, Radfreigang). Alle ohne Abhängigkeiten.
+- Bäume und Büsche nie als halb durchsichtige Flächen, nur ausgestanzt (`alphaTest`), Zweige am Weg bleiben über der Kamera.
 - Eigene Shader-Zusätze nur über `patch()` in `js/ground.js`: Fehlt eine Stelle in Three.js, erscheint eine Warnung in der Konsole. Nach Änderungen daran alle drei Stufen im Browser ansehen (`#test` in der Adresse, dann `__t.setLevel(0…2)`).
 - Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.

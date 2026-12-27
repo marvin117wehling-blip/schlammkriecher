@@ -89,6 +89,27 @@ const field = n => new Float32Array(n);
 /* Streckt ein Feld auf 0–1 */
 function stretch(h) { let a = 1e9, b = -1e9; for (const v of h) { if (v < a) a = v; if (v > b) b = v; } const f = 1 / (b - a); for (let n = 0; n < h.length; n++) h[n] = (h[n] - a) * f; return h; }
 
+/* ---------- Blattwerk ----------
+   Felder im Bild foliage [x0, y0, x1, y1]. CLEAR = Deckung der leeren Stellen: über null, weil ein Canvas bei Deckung 0 die Farbe vergisst. */
+const LEAF_CELLS = [[0, 0, 256, 256], [256, 0, 512, 256], [0, 256, 256, 512], [256, 256, 512, 384], [256, 384, 512, 512]], CLEAR = 0.2;
+export const LEAF = Object.fromEntries(['spruce', 'pine', 'broad', 'grass', 'fern'].map((k, i) => [k, LEAF_CELLS[i].map((v, n) => (v + (n < 2 ? 1.5 : -1.5)) / 512)]));
+/* Mip-Stufen von Hand: Gewöhnliches Mitteln lässt gestanzte Zweige in der Ferne verschwinden. Hier wird die Deckung je Feld so
+   nachgestellt, dass immer derselbe Flächenanteil über der Schwelle 0,5 liegt. */
+function leafMips(top, cover) {
+  const out = [top];
+  for (let S = 256; S >= 1; S >>= 1) {
+    const p = out[out.length - 1], im = { w: S, h: S, data: new Uint8ClampedArray(S * S * 4) }, a = p.data, d = im.data, f = 512 / S;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const k = (y * 2 * p.w + x * 2) * 4, l = k + p.w * 4; for (let c = 0; c < 4; c++) d[(y * S + x) * 4 + c] = (a[k + c] + a[k + 4 + c] + a[l + c] + a[l + 4 + c]) / 4; }
+    out.push(im); if (S < 16) continue;                      // ganz kleine Stufen sieht man nur hinter dem Nebel
+    LEAF_CELLS.forEach(([x0, y0, x1, y1], q) => {
+      const hist = new Uint32Array(256), n = (x1 - x0) * (y1 - y0) / f / f; for (let y = y0 / f; y < y1 / f; y++) for (let x = x0 / f; x < x1 / f; x++) hist[d[(y * S + x) * 4 + 3]]++;
+      let t = 255, s = hist[255]; while (t > 1 && s < cover[q] * n) s += hist[--t];
+      const g = 128 / t; for (let y = y0 / f; y < y1 / f; y++) for (let x = x0 / f; x < x1 / f; x++) { const k = (y * S + x) * 4 + 3; d[k] = Math.max(255 * CLEAR, Math.min(255, d[k] * g)); }
+    });
+  }
+  return out;
+}
+
 /* ---------- Bilder ---------- */
 const G = 512, K = 256;                                      // Kantenlänge: Böden 512, Kulisse 256
 let grit = null; const fine = () => grit || (grit = fbm(G, G, 64, 64, 3, 13, 0.7));   // feines Korn, gemeinsam für alle großen Bilder
@@ -155,24 +176,83 @@ export const SHEETS = {
     for (let n = 0; n < N; n++) { const c0 = smooth(0, 0.09, e[n]), m = smooth(0.54, 0.64, b[n]) * 0.6; h[n] = clamp(0.75 * a[n] + 0.3 * c0, 0, 1); r[n] = 0.8 + 0.15 * a[n]; for (let c = 0; c < 3; c++) C[n * 3 + c] = lerp(lerp(B[c], A[c], c0 * smooth(0.25, 0.7, a[n])), L[c], m); }
     return { color: colorImage(K, K, C), detail: detailImage(K, K, h, r) };
   },
-  /* Nadelkleid: dichte, nach unten hängende Büschel über dunklem Grund */
-  leaf() {
-    const N = K * K, C = field(N * 3), h = field(N), r = field(N).fill(0.9), rnd = random(71), D = rgb(0x1c2114), T = [rgb(0x3c4a26), rgb(0x55633a), rgb(0x2f3a20), rgb(0x6d7345)];
-    for (let n = 0; n < N; n++) for (let c = 0; c < 3; c++) C[n * 3 + c] = D[c];
-    for (let i = 0; i < 1700; i++) {
-      const x = rnd() * K, y = rnd() * K, z = i / 1700, col = T[rnd() * 4 | 0], lean = (rnd() - 0.5) * 0.9, l = 9 + rnd() * 13;
-      for (let k = 0; k < l; k++) for (let e = -1; e <= 1; e += 2) { const n = ((y - k | 0) % K + K) % K * K + ((x + lean * k + e * (k % 5) * 0.7 | 0) % K + K) % K; mix3(C, n, col, 0.75); h[n] = z; }
+  /* Bohlen: vier sägeraue Bretter je Kachel, Maserung entlang v, dunkle Fugen, Stöße und Nagelköpfe */
+  planks() {
+    const N = K * K, C = field(N * 3), h = field(N), r = field(N), a = fbm(K, K, 32, 2, 4, 55), b = fbm(K, K, 8, 2, 3, 56), A = rgb(0x8a6f50), B = rgb(0x463424), W = rgb(0x978d7c), rnd = random(57);
+    const tone = Array.from({ length: 4 }, () => 0.72 + 0.5 * rnd()), joint = Array.from({ length: 4 }, () => rnd());
+    for (let y = 0; y < K; y++) for (let x = 0; x < K; x++) {
+      const n = y * K + x, u = x / K * 4, k = u | 0, e = Math.min(u - k, 1 - u + k), v = y / K, j = Math.abs(((v - joint[k] + 1.5) % 1) - 0.5) * K, gap = Math.max(1 - smooth(0.015, 0.05, e), 1 - smooth(0.8, 2.2, j));
+      const g = 0.5 + 0.5 * Math.sin((a[n] * 6 + b[n] * 5 + k * 0.37) * 6.283), nail = Math.hypot((Math.min(e, 0.5) - 0.2) * K / 4, j - 7) < 1.7 ? 1 : 0, crack = smooth(0.68, 0.75, a[n]);
+      h[n] = clamp(0.6 + 0.25 * g - 0.25 * crack - 0.6 * gap, 0, 1); r[n] = 0.86 + 0.1 * g;
+      for (let c = 0; c < 3; c++) C[n * 3 + c] = lerp(lerp(lerp(B[c], A[c], 0.4 + 0.6 * g), W[c], 0.45 * b[n]) * tone[k], B[c] * 0.25, Math.max(gap * 0.92, crack * 0.7, nail * 0.8));
     }
     return { color: colorImage(K, K, C), detail: detailImage(K, K, h, r) };
   },
-  /* Reifen: untere Hälfte (v 0–0,5) Lauffläche mit Pfeilstollen, obere Hälfte Seitenwand mit Ringen und Rippen. Kachelt nur in u. */
+  /* Schnittfläche eines Stamms: Jahresringe, Trockenrisse, Rindenrand. Mitte = Bildmitte, kachelt nicht */
+  cut() {
+    const S = 128, N = S * S, C = field(N * 3), h = field(N), r = field(N).fill(0.9), a = fbm(S, S, 5, 5, 4, 58), A = rgb(0xb08d5e), B = rgb(0x7d5c39), D = rgb(0x3a2a1b);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const n = y * S + x, u = (x + 0.5) / S * 2 - 1, v = (y + 0.5) / S * 2 - 1, d = Math.hypot(u - 0.06, v + 0.04) + (a[n] - 0.5) * 0.1, g = 0.5 + 0.5 * Math.sin(d * 58), w = Math.atan2(v + 0.04, u - 0.06), split = Math.max(...[0.7, 2.6, -1.6].map((q, i) => (1 - smooth(0.012, 0.03, Math.abs(Math.sin(w - q)) * d)) * (Math.cos(w - q) > 0 ? 1 : 0) * (1 - smooth(0.5 + i * 0.12, 0.6 + i * 0.12, d)))), rim = smooth(0.88, 0.93, Math.hypot(u, v));
+      h[n] = clamp(0.5 + 0.3 * g - 0.4 * split, 0, 1); for (let c = 0; c < 3; c++) C[n * 3 + c] = lerp(lerp(A[c], B[c], g * 0.55 + 0.35 * smooth(0.45, 0.1, d)) * (0.8 + 0.4 * a[n]), D[c], Math.max(split * 0.9, rim));
+    }
+    return { color: colorImage(S, S, C), detail: detailImage(S, S, h, r) };
+  },
+  /* Blattwerk zum Ausstanzen, vier Felder zu 256 Punkten (siehe LEAF): Fichtenzweig, Kiefernzweig, Laubzweig, unten geteilt in Gras und Farnwedel.
+     Zweige wachsen von v = 0 (Stamm) nach v = 1. Jedes Feld hat für sich den Mittelwert MEAN, der Farbton kommt aus den Vertex-Farben. Kachelt nicht. */
+  foliage() {
+    const S = 512, H = 256, C = field(S * S * 3), A = field(S * S), rnd = random(71);
+    /* Verjüngter Strich mit weicher Kante, bleibt in seinem Feld [x0, y0, x1, y1] */
+    let box = [0, 0, H, H];
+    const stroke = (x0, y0, x1, y1, w0, w1, col, light = 1) => {
+      const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1, m = Math.max(w0, w1) + 1;
+      for (let y = Math.max(box[1] + 1, Math.floor(Math.min(y0, y1) - m)); y <= Math.min(box[3] - 2, Math.ceil(Math.max(y0, y1) + m)); y++) for (let x = Math.max(box[0] + 1, Math.floor(Math.min(x0, x1) - m)); x <= Math.min(box[2] - 2, Math.ceil(Math.max(x0, x1) + m)); x++) {
+        const t = clamp(((x - x0) * dx + (y - y0) * dy) / L2, 0, 1), d = Math.hypot(x - x0 - dx * t, y - y0 - dy * t), a = clamp(lerp(w0, w1, t) - d + 0.5, 0, 1); if (a <= 0) continue;
+        const n = y * S + x; A[n] = Math.max(A[n], a); for (let c = 0; c < 3; c++) C[n * 3 + c] = lerp(C[n * 3 + c], col[c] * light * (0.8 + 0.3 * t), a);
+      }
+    };
+    const TWIG = rgb(0x4a3a28), pick = l => l[rnd() * l.length | 0];
+    // Fichte: Seitenzweige schräg nach vorn, dicht mit kurzen Nadeln, zur Spitze hin schmaler
+    { const N = [rgb(0x5d7040), rgb(0x4c5f37), rgb(0x71824a), rgb(0x3e5030)], side = (x0, y0, a, l) => { const sx = Math.sin(a), sy = Math.cos(a); stroke(x0, y0, x0 + sx * l, y0 + sy * l, 1.6, 0.7, TWIG);
+        for (let d = 2; d < l + 3; d += 1.7) for (const e of [-1, 1]) { const g = a + e * (0.75 + rnd() * 0.35), q = (8 + rnd() * 5) * (d > l - 5 ? 0.7 : 1), px = x0 + sx * d, py = y0 + sy * d; stroke(px, py, px + Math.sin(g) * q, py + Math.cos(g) * q, 1.2, 0.5, pick(N), 0.55 + 0.6 * d / l); } };
+      for (let y = 10; y < 236; y += 16.5) for (const e of [-1, 1]) { const t = y / 246, l = 112 * (1 - t) ** 0.8 * (0.45 + 0.55 * Math.min(1, t * 6)) * (0.85 + 0.3 * rnd()) + 6; side(128, y + e * 4, e * (1.05 - 0.35 * t + 0.12 * rnd()), l); }
+      side(128, 4, 0, 240); }
+    // Kiefer: nackter Ast, an den Enden büschelige lange Nadeln
+    box = [H, 0, S, H];
+    { const N = [rgb(0x5e7350), rgb(0x4e6245), rgb(0x738760), rgb(0x40523a)], tuft = (x, y, a, r) => { for (let i = 0; i < 54; i++) { const g = a + (rnd() - 0.5) * 3.9, q = r * (0.65 + 0.4 * rnd()), b = rnd() * r * 0.35; stroke(x - Math.sin(a) * b, y - Math.cos(a) * b, x + Math.sin(g) * q, y + Math.cos(g) * q, 1.15, 0.5, pick(N), 0.55 + 0.5 * i / 54); } };
+      const X = H + 128, spots = []; stroke(X, 0, X + 4, 218, 3.4, 1.2, TWIG);
+      for (const [y, e, l] of [[34, 1, 66], [52, -1, 78], [84, 1, 88], [104, -1, 86], [134, 1, 78], [152, -1, 70], [178, 1, 52], [190, -1, 46]]) { const a = e * (1.0 - y / 420), x1 = X + Math.sin(a) * l, y1 = y + Math.cos(a) * l; stroke(X, y, x1, y1, 2, 1, TWIG); spots.push([x1, y1, a, 31], [X + Math.sin(a) * l * 0.52, y + Math.cos(a) * l * 0.52 + 8, a * 0.6, 27]); }
+      spots.push([X + 4, 214, 0, 33], [X, 176, 0.2, 28]); for (const q of spots) tuft(...q); }
+    // Laub: verzweigt, viele kleine Blätter
+    box = [0, H, H, S];
+    { const N = [rgb(0x7d8a45), rgb(0x68773a), rgb(0x95994f), rgb(0xa38f45), rgb(0x566630)], leaf = (x, y, a, l) => { const c = pick(N), k = 0.65 + 0.5 * rnd(), sx = Math.sin(a), sy = Math.cos(a); stroke(x, y, x + sx * l * 0.5, y + sy * l * 0.5, l * 0.12, l * 0.36, c, k); stroke(x + sx * l * 0.5, y + sy * l * 0.5, x + sx * l, y + sy * l, l * 0.36, 0.4, c, k * 1.1); };
+      stroke(128, H, 128, H + 226, 2.6, 1, TWIG);
+      for (let i = 0; i < 26; i++) { const y = 10 + i * 8.6, e = i % 2 ? 1 : -1, a = e * (0.95 - 0.4 * y / 240 + 0.2 * rnd()), l = (96 * Math.sin(Math.PI * clamp(0.16 + y / 280, 0, 1)) + 8) * (0.8 + 0.3 * rnd()), sx = Math.sin(a), sy = Math.cos(a); stroke(128, H + y, 128 + sx * l, H + y + sy * l, 1.3, 0.6, TWIG);
+        for (let d = 8; d <= l + 2; d += 7.5) { leaf(128 + sx * d, H + y + sy * d, a + (rnd() < 0.5 ? 1 : -1) * (0.5 + rnd() * 0.6), 11 + rnd() * 7); if (rnd() < 0.6) leaf(128 + sx * d, H + y + sy * d, a + (rnd() - 0.5) * 2.4, 9 + rnd() * 6); } } }
+    // Gras: Halme aus einem Horst, unten dunkel, einige trocken
+    box = [H, H, S, H + 128];
+    { const N = [rgb(0x6f7a3e), rgb(0x838745), rgb(0x5b6834), rgb(0xa1935a), rgb(0x94904e)]; for (let i = 0; i < 96; i++) { let x = H + 128 + (rnd() - 0.5) * 150, y = H + 1; const lean = (x - H - 128) / 90 + (rnd() - 0.5) * 0.9, l = 62 + rnd() * 62, c = pick(N), n = 6; for (let k = 0; k < n; k++) { const q = lean * (0.15 + k / n), x1 = x + q * l / n, y1 = y + l / n * (1 - 0.35 * Math.abs(lean) * k / n); stroke(x, y, x1, y1, lerp(2.1, 0.6, k / n), lerp(2.1, 0.6, (k + 1) / n), c, 0.5 + 0.6 * k / n); x = x1; y = y1; } } }
+    // Farn: Wedel entlang u, Fiedern beidseits
+    box = [H, H + 128, S, S];
+    { const N = [rgb(0x66783a), rgb(0x7a8a42), rgb(0x55672f)], Y = H + 192; stroke(H, Y, S - 4, Y, 2, 0.8, TWIG, 1.5); for (let x = 12; x < 248; x += 6.6) for (const e of [-1, 1]) { const t = x / 252, l = 60 * Math.sin(Math.PI * Math.min(1, 0.14 + t * 0.86)) ** 0.75 * (0.92 + 0.14 * rnd()) + 2, c = pick(N), ax = 0.34, k = 0.7 + 0.35 * rnd(); stroke(H + x, Y, H + x + l * ax, Y + e * l, 1.2, 0.5, c, k); for (let d = 4; d < l; d += 4.2) { const q = Math.min(4.6, (l - d) * 0.45 + 1); for (const f of [-1, 1]) stroke(H + x + d * ax, Y + e * d, H + x + d * ax + f * q * 0.9 + 0.8, Y + e * (d + q * 0.45), 1.4, 0.7, c, k * (0.9 + 0.2 * d / l)); } } }
+    /* Je Feld: Farbe auf MEAN bringen, leere Stellen mit dem Mittel füllen, sonst bekämen die Ränder dunkle Säume */
+    const im = image(S, S), D = im.data, cover = [];
+    LEAF_CELLS.forEach(([x0, y0, x1, y1], q) => {
+      const m = [0, 0, 0]; let w = 0, on = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const n = y * S + x; w += A[n]; if (A[n] > 0.5) on++; for (let c = 0; c < 3; c++) m[c] += C[n * 3 + c] * A[n]; }
+      cover[q] = on / ((x1 - x0) * (y1 - y0)); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const n = y * S + x; for (let c = 0; c < 3; c++) D[n * 4 + c] = encode[Math.min(4096, 4096 * (A[n] > 0 ? C[n * 3 + c] * w / m[c] : 1) * MEAN) | 0]; D[n * 4 + 3] = 255 * Math.max(CLEAR, A[n]); }
+    });
+    return { color: im, mips: leafMips(im, cover) };
+  },
+  /* Reifen: v 0–0,25 Straßenprofil (Querfugen und Lamellen), 0,25–0,5 Geländeprofil (Lamellen in den Stollen), 0,5–1 Flanke mit Ringen, Rippen und Schrift. Kachelt nur in u. */
   tyre() {
-    const W = 512, H = 256, h = field(W * H), r = field(W * H), f = fbm(W, H, 64, 32, 2, 81);
+    const W = 512, H = 256, h = field(W * H), r = field(W * H), f = fbm(W, H, 64, 32, 2, 81), wave = x => ((x % 1) + 1) % 1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const n = y * W + x, u = x / W; let v;
-      if (y < H / 2) {
-        const q = (y + 0.5) / (H / 2) * 2 - 1, a = ((u * 8 + Math.abs(q) * 0.7 + (q > 0 ? 0.5 : 0)) % 1 + 1) % 1, s = ((u * 32 + Math.abs(q) * 3) % 1 + 1) % 1;
-        v = 0.25 + 0.55 * smooth(0, 0.07, a) * (1 - smooth(0.6, 0.67, a)) * smooth(0.03, 0.08, Math.abs(q)) - 0.18 * (1 - smooth(0.06, 0.16, Math.abs(s - 0.5)));   // Stollen, Mittelrille, feine Lamellen
+      if (y < H / 4) {
+        const q = (y + 0.5) / (H / 4) * 2 - 1, a = Math.abs(q), cut = Math.abs(wave(u * 32 + a * 1.4 + (q > 0 ? 0.5 : 0)) - 0.5), sipe = Math.abs(wave(u * 96 - a * 2) - 0.5);
+        v = 0.72 - 0.42 * (1 - smooth(0.05, 0.12, cut)) * smooth(0.12, 0.2, a) - 0.2 * (1 - smooth(0.08, 0.2, sipe));
+      } else if (y < H / 2) {
+        const q = (y - H / 4 + 0.5) / (H / 4) * 2 - 1, sipe = Math.abs(wave(u * 64 + 0.35 * Math.sin(q * 18)) - 0.5);
+        v = 0.7 - 0.34 * (1 - smooth(0.05, 0.16, sipe));
       } else {
         const q = (y - H / 2) / (H / 2), rib = Math.abs((u * 64) % 1 - 0.5) < 0.24 ? 1 : 0, text = q > 0.42 && q < 0.62 && (u * 4) % 1 < 0.62 && ((u * 44 | 0) * 7 + (q * 24 | 0) * 5) % 4 > 0 ? 1 : 0;
         v = 0.4 + 0.16 * smooth(0.02, 0, Math.abs(q - 0.3)) + 0.16 * smooth(0.02, 0, Math.abs(q - 0.7)) + (q > 0.78 ? 0.22 * rib : 0) + 0.14 * text;
@@ -198,11 +278,12 @@ export const SHEETS = {
   },
   /* Wolkenschleier für den Himmel */
   cloud() { const a = fbm(K, K, 4, 4, 5, 101, 0.55), im = image(K, K); for (let n = 0; n < a.length; n++) im.data[n * 4] = im.data[n * 4 + 1] = im.data[n * 4 + 2] = 255 * smooth(0.3, 0.72, a[n]); return { detail: im }; },
-  /* Weicher Schatten unter dem Auto: innen satt, zum Rand auf null. Kachelt nicht. */
+  /* Weicher Schatten unter dem Auto: Wagenboden, dazu vier satte Flecken an den Reifen. Zum Rand auf null, kachelt nicht. */
   contact() {
-    const S = 64, im = image(S, S);
+    const S = 128, im = image(S, S);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const u = Math.abs((x + 0.5) / S * 2 - 1), v = Math.abs((y + 0.5) / S * 2 - 1), d = Math.hypot(Math.max(0, u - 0.42) / 0.55, Math.max(0, v - 0.6) / 0.38), t = (1 - smooth(0, 1, d)) * 255, k = (y * S + x) * 4;
+      const u = Math.abs((x + 0.5) / S * 2 - 1), v = Math.abs((y + 0.5) / S * 2 - 1), d = Math.hypot(Math.max(0, u - 0.4) / 0.5, Math.max(0, v - 0.62) / 0.33), w = Math.hypot((u - 0.645) / 0.15, (v - 0.547) / 0.125);
+      const t = Math.max(0.78 * (1 - smooth(0, 1, d)), 1 - smooth(0.35, 1.35, w)) * (1 - smooth(0.86, 1, Math.max(u, v))) * 255, k = (y * S + x) * 4;
       im.data[k] = im.data[k + 1] = im.data[k + 2] = t;
     }
     return { detail: im };
@@ -217,18 +298,18 @@ function pebbles(S, rnd, count, r0, r1, C, h, r, tones) {
 }
 
 /* ---------- Übergabe an Three.js ---------- */
-const NO_TILE = { contact: true };
+export const NO_TILE = { contact: true, cut: true, foliage: true };
 /* Anisotropie je Qualitätsstufe [Farbe, Detail], zusätzlich durch die GPU begrenzt */
 const ANISO = [[4, 2], [2, 1], [1, 1]];
 export function createTextures(THREE, renderer) {
   const T = {}, all = [], max = renderer.capabilities.getMaxAnisotropy(), t0 = performance.now();
-  const texture = ({ w, h, data }, srgb, tile) => {
-    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0);
-    const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = Math.min(max, ANISO[0][srgb ? 0 : 1]);
+  const canvas = ({ w, h, data }) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0); return c; };
+  const texture = (im, srgb, tile, mips) => {
+    const t = new THREE.CanvasTexture(canvas(im)); if (mips) { t.mipmaps = mips.map(canvas); t.generateMipmaps = false; } t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = Math.min(max, ANISO[0][srgb ? 0 : 1]);
     if (tile) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     all.push(t); return t;
   };
-  for (const name in SHEETS) { const s = SHEETS[name](), tile = !NO_TILE[name]; T[name] = { color: s.color ? texture(s.color, true, tile) : null, detail: texture(s.detail, false, tile) }; }
+  for (const name in SHEETS) { const s = SHEETS[name](), tile = !NO_TILE[name]; T[name] = { color: s.color ? texture(s.color, true, tile, s.mips) : null, detail: s.detail ? texture(s.detail, false, tile) : null }; }
   grit = null; T.tyre.detail.channel = 1;                    // Reifen: eigene Koordinaten im Attribut uv1
   return {
     ...T, ms: performance.now() - t0,
