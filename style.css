@@ -55,6 +55,12 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 .sw.on { background: var(--amber); color: #241c0e; }
 .sw.on small { color: #4a3510; }
 .sw[aria-disabled="true"] { opacity: .5; }
+/* Noch nicht gekauft: Schloss vor dem Ziel */
+.sw.locked b::before {
+  content: ''; display: inline-block; width: 10px; height: 12px; margin-right: 4px; vertical-align: -1px; background: currentColor;
+  --lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M1 5h8v7H1z'/%3E%3Cpath d='M2.8 5V3.2a2.2 2.2 0 0 1 4.4 0V5' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E");
+  -webkit-mask: var(--lock) center / contain no-repeat; mask: var(--lock) center / contain no-repeat;
+}
 .sw:active { filter: brightness(1.2); }
 
 /* Daumenbereich */
@@ -96,11 +102,46 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   opacity: 0; transition: opacity .25s; pointer-events: none;
 }
 #toast.show { opacity: 1; }
+#garage:not([hidden]) ~ #toast { background: #15140f; border: 1px solid var(--line); max-width: 56vw; }
 /* Ankunft: kleine Karte in der freien Mitte, verdeckt weder Auto noch Daumenbereich */
 #arrive { position: absolute; left: 50%; top: calc(var(--t) + 62px); transform: translateX(-50%); width: max-content; max-width: 44vw; padding: 10px 12px; border-radius: 12px; background: var(--panel); text-align: center; }
 #arrive p { margin-bottom: 8px; color: var(--dim); } #arrive b { display: block; color: var(--text); font-size: 15px; }
 #arrive button { min-height: 42px; padding: 0 14px; margin: 0 3px; border-radius: 10px; background: rgba(236,230,214,.16); font-weight: 700; }
 #arrive #goOn { background: var(--text); color: var(--panel-solid); }
+/* Garage: eine Seite zum Scrollen, große Tasten */
+#garage { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--panel-solid); font-size: 14px; }
+#garage header { display: flex; align-items: center; gap: 14px; padding: var(--t) var(--r) 8px var(--l); border-bottom: 1px solid var(--line); }
+#garage h1 { font-size: 19px; font-weight: 700; margin-right: auto; }
+#gTag { color: var(--amber); }
+#gCredits { font-size: 19px; font-weight: 750; color: var(--amber); font-variant-numeric: tabular-nums; }
+#gBody { flex: 1; min-height: 0; overflow: hidden auto; padding: 4px var(--r) calc(var(--b) + 44px) var(--l); touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#garage button {
+  min-width: 112px; min-height: 48px; padding: 4px 14px; border-radius: 10px; background: rgba(236, 230, 214, .16);
+  font-weight: 700; line-height: 1.15; touch-action: pan-y;
+}
+#garage button small { display: block; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#garage #gClose { background: var(--text); color: var(--panel-solid); }
+#garage .buy { background: var(--amber); color: #241c0e; }
+#garage .poor { background: none; box-shadow: inset 0 0 0 1px var(--amber); color: var(--amber); }
+#garage button.in { background: none; color: var(--ok); }
+#garage .wait { background: none; color: var(--dim); max-width: 128px; }
+#garage .bad { background: var(--bad); color: #2a0f07; }
+#garage h3 { margin: 14px 0 8px; font-size: 15px; font-weight: 700; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.card { padding: 10px 12px; border-radius: 12px; background: rgba(236, 230, 214, .07); }
+.card.car.in { box-shadow: inset 0 0 0 2px var(--ok); }
+.card h2 { font-size: 14px; font-weight: 700; color: var(--dim); }
+.stage { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.stage + .stage { border-top: 1px solid var(--line); }
+.stage p { flex: 1; min-width: 0; font-size: 13px; color: var(--dim); }
+.stage p b { display: block; font-size: 15px; color: var(--text); }
+.text { max-width: 70ch; color: var(--dim); } .text b { color: var(--amber); }
+.more { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+#gText {
+  display: block; width: 100%; height: 84px; margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; resize: none;
+  background: #1f1e1a; color: var(--text); font: 16px/1.3 ui-monospace, Menlo, Consolas, monospace;      /* unter 16px zoomt iOS beim Antippen */
+  user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; touch-action: pan-y; word-break: break-all;
+}
 #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; background: #b8aa8d; color: #23221d; font-size: 16px; }
 #turn { position: absolute; inset: 0; display: none; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(33,32,27,.88); font-size: 18px; }
 #turn button { padding: 13px 20px; border-radius: 10px; background: var(--text); color: var(--panel-solid); font-weight: 700; font-size: 15px; }
@@ -113,6 +154,7 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   #steer { gap: 6px; } #drive { gap: 6px; }
   #toast { bottom: 40vh; max-width: 80vw; }
   #arrive { top: 34vh; max-width: 88vw; }
+  .grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) and (orientation: landscape) {
   .sw { min-width: 50px; padding: 0 6px; }

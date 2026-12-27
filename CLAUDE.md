@@ -15,16 +15,17 @@
 ## Ziel-Dateistruktur (bei Modularisierung)
 - `index.html` – Einstiegspunkt, Layout, Import-Map
 - `style.css` – Touch-HUD & Vollbild-Styling
-- `js/config.js` – `TUNE`, `CARS`, spätere Tuning-Teile
+- `js/config.js` – `TUNE`, `CARS`, `WINCH`, Ausbaustufen und Preise (`SHOP`, `SHARED`, `PAY`). `CARS.fourby` und `WINCH` sind der volle Ausbau, schwächere Stufen überschreiben nur einzelne Werte in `set`
+- `js/progress.js` – Credits, gekaufte/eingebaute Teile, Speicherstand (`localStorage`), Text-Backup, Sandbox (ohne DOM und Three.js)
 - `js/track.js` – Streckendaten ohne Three.js: Wegverlauf, Höhenfunktion, Gruben, Hindernisse, Anker, Checkpoints
 - `js/mudpatch.js` – Zwei-Schichten-Schlamm, Verdrängung & Mesh-Update
 - `js/physics.js` – Federung, Radlast, Schlupf, Sperre, Low-Range, Bodenfreiheit
 - `js/world.js` – Darstellung: Gelände, Bäume, Felsen, Hütte, Beleuchtung
-- `js/ui.js` – Touch-Steuerung, Kamera-Gesten, HUD, Reset
+- `js/ui.js` – Touch-Steuerung, Kamera-Gesten, HUD, Reset, Garage
 - `js/main.js` – Game-Loop, Adaptive Quality, Bootstrapping
 
 ## Arbeitsweise
 - Kleine, nachvollziehbare Änderungen pro Commit.
 - Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
-- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen (ohne Abhängigkeiten).
+- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs` (beide ohne Abhängigkeiten).
 - Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.
