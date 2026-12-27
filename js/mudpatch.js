@@ -163,23 +163,58 @@ function snapEdge(P, Nn, first, step) {
     for (let c = 0; c < 3; c++) Nn[k + c] = lerp(Nn[a + c], Nn[b + c], f);
   }
 }
-/* ---------- Mesh-Update: liest direkt aus MudPatch.t (Mesh wird in world.js angelegt) ---------- */
-const MUD_FRESH = rgb(0x5f4c37), MUD_DEEP = rgb(0x33271c), MUD_HIGH = rgb(0x7a6347);
+/* ---------- Mesh-Update: liest direkt aus MudPatch.t (Mesh wird in world.js angelegt) ----------
+   Schreibt Höhen, Normalen, Farbe (a = Schlammanteil) und die Nässekarte der Kachel. Nur für Kacheln mit dirty. */
+const MUD_FRESH = rgb(0x574736), MUD_DEEP = rgb(0x2f241a), MUD_HIGH = rgb(0x837158), V = N + 1;
+/* Legt die festen Felder für die Darstellung an. level = Höhe, bis zu der Wasser stehen kann: knapp unter der
+   unberührten Oberfläche, von Stelle zu Stelle etwas verschieden. Ausgefahrene Rillen laufen dadurch von selbst voll. */
+export function prepareLook(mud, p) {
+  p.H = new Float32Array((V + 2) * (V + 2)); p.wob = new Float32Array(V * V); p.level = new Float32Array(V * V); p.soak = new Float32Array(V * V); p.pool = new Float32Array(V * V);
+  p.wet = new Uint8Array(N * N * 4);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+    const k = j * V + i, x = p.x0 + i * CELL, z = p.z0 + j * CELL, a = p.tx * N + i, b = p.tz * N + j, t0 = mud.get0(a, b);
+    const w = p.wob[k] = 0.5 * Math.sin(x * 1.9 + 1.3 * Math.sin(z * 1.1)) + 0.5 * Math.sin(z * 1.7 + 1.7 * Math.sin(x * 0.8));
+    p.level[k] = mud.hardAt(a, b) + t0 + (t0 > 0.03 ? 0.05 * w - 0.046 : -0.06);
+  }
+}
+const POOL = 0.12;                                         // m – Wassertiefe, die in der Nässekarte den Höchstwert ergibt
+/* Die Karte hat 64 Punkte, das Mesh 65. Beide Ränder treffen genau die Randpunkte, dadurch passen Nachbarkacheln nahtlos zusammen. */
+function writeWet(p) {
+  const { wet, soak, pool } = p, f = N / (N - 1); let changed = false;
+  for (let j = 0; j < N; j++) {
+    const v = j * f, b = Math.min(N - 1, v | 0), q = v - b;
+    for (let i = 0; i < N; i++) {
+      const u = i * f, a = Math.min(N - 1, u | 0), r = u - a, k = b * V + a, o = (j * N + i) * 4;
+      const w = 255 * ((soak[k] * (1 - r) + soak[k + 1] * r) * (1 - q) + (soak[k + V] * (1 - r) + soak[k + V + 1] * r) * q) | 0;
+      const d = 255 * ((pool[k] * (1 - r) + pool[k + 1] * r) * (1 - q) + (pool[k + V] * (1 - r) + pool[k + V + 1] * r) * q) | 0;
+      if (wet[o] === w && wet[o + 3] === d) continue;
+      wet[o] = wet[o + 1] = wet[o + 2] = w; wet[o + 3] = d; changed = true;
+    }
+  }
+  return changed;
+}
 export function refreshPatch(mud, p) {
-  const V = N + 1, Q = V + 2, H = p.H, gi = p.tx * N, gj = p.tz * N, A = p.mesh.geometry.attributes, P = A.position.array, Nn = A.normal.array, C = A.color.array;
+  const Q = V + 2, H = p.H, gi = p.tx * N, gj = p.tz * N, A = p.mesh.geometry.attributes, P = A.position.array, Nn = A.normal.array, C = A.color.array;
   for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) H[j * Q + i] = mud.hardAt(gi + i - 1, gj + j - 1) + mud.get(gi + i - 1, gj + j - 1);
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
-    const k = (j * V + i) * 3, h = (j + 1) * Q + i + 1;
-    P[k + 1] = H[h];
-    const a = H[h - 1] - H[h + 1], b = H[h - Q] - H[h + Q], l = Math.hypot(a, 2 * CELL, b);
+    const n = j * V + i, k = n * 3, c = n * 4, h = (j + 1) * Q + i + 1, y = H[h];
+    P[k + 1] = y;
+    const a = H[h - 1] - H[h + 1], b = H[h - Q] - H[h + Q], l = Math.sqrt(a * a + 4 * CELL * CELL + b * b);        // Math.hypot legt je Aufruf Speicher an
     Nn[k] = a / l; Nn[k + 1] = 2 * CELL / l; Nn[k + 2] = b / l;
-    const t = mud.get(gi + i, gj + j), t0 = mud.get0(gi + i, gj + j), wet = smooth(0.0, 0.05, Math.max(t, t0)), d = t - t0;
-    const lo = clamp(-d / 0.13, 0, 1), hi = clamp(d / 0.07, 0, 1);
-    for (let n = 0; n < 3; n++) C[k + n] = lerp(p.dry[k + n], lerp(lerp(MUD_FRESH[n], MUD_DEEP[n], lo), MUD_HIGH[n], hi), wet);
+    const t = mud.get(gi + i, gj + j), t0 = mud.get0(gi + i, gj + j), m = smooth(0.0, 0.05, Math.max(t, t0)), d = t - t0;
+    const lo = clamp(-d / 0.11, 0, 1), hi = clamp(d / 0.06, 0, 1), dent = clamp(1 - 5 * ((H[h - 1] + H[h + 1] + H[h - Q] + H[h + Q]) / 4 - y), 0.6, 1.12);   // Kehlen dunkler, Grate heller
+    C[c] = p.dry[k] + (lerp(lerp(MUD_FRESH[0], MUD_DEEP[0], lo), MUD_HIGH[0], hi) * dent - p.dry[k]) * m;
+    C[c + 1] = p.dry[k + 1] + (lerp(lerp(MUD_FRESH[1], MUD_DEEP[1], lo), MUD_HIGH[1], hi) * dent - p.dry[k + 1]) * m;
+    C[c + 2] = p.dry[k + 2] + (lerp(lerp(MUD_FRESH[2], MUD_DEEP[2], lo), MUD_HIGH[2], hi) * dent - p.dry[k + 2]) * m;
+    C[c + 3] = m;
+    // Gepresst = nass, aufgeschoben = trocken und krümelig, unberührt dazwischen
+    p.soak[n] = m * clamp(0.36 + 0.14 * p.wob[n] + 0.7 * lo - 0.75 * hi, 0, 1);
+    p.pool[n] = clamp((p.level[n] - y) / POOL, 0, 1);
   }
   // Offene Ränder: das Gelände hat dort nur jeden 4. Punkt. Dazwischen auf dessen Gerade legen → keine Ritzen.
   if (p.open[0]) snapEdge(P, Nn, 0, V); if (p.open[1]) snapEdge(P, Nn, N, V);
   if (p.open[2]) snapEdge(P, Nn, 0, 1); if (p.open[3]) snapEdge(P, Nn, N * V, 1);
   A.position.needsUpdate = A.normal.needsUpdate = A.color.needsUpdate = true;
+  if (writeWet(p)) p.wetMap.needsUpdate = true;            // Karte nur hochladen, wenn sich wirklich etwas geändert hat
   p.dirty = false;
 }
