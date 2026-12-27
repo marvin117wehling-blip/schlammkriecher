@@ -2,10 +2,11 @@
    Der AudioContext ist nachgebaut und kann fehlen, blocken oder abstürzen. */
 import { Sound } from '../js/audio.js';
 import { Haptics } from '../js/haptics.js';
-import { createEffects, MUD_MAX, SMOKE_MAX } from '../js/effects.js';
+import { createEffects, MUD_MAX, SMOKE_MAX, SPRAY_MAX } from '../js/effects.js';
 import { MudField } from '../js/mudpatch.js';
 import { Vehicle } from '../js/physics.js';
 import * as T from '../js/track.js';
+import { map, useMap } from '../js/maps.js';
 
 let failed = 0;
 const check = (ok, name, info = '') => { if (!ok) failed++; console.log(`${ok ? '  ok  ' : 'FEHLER'} ${name}${info ? '  – ' + info : ''}`); };
@@ -79,6 +80,13 @@ const THREE = {
   OctahedronGeometry: class {}, MeshLambertMaterial: class {}, InstancedBufferAttribute: Attr, BufferAttribute: Attr, DynamicDrawUsage: 1,
   BufferGeometry: class { setAttribute() {} setDrawRange(a, n) { this.n = n; } }, ShaderMaterial: class { constructor(o) { Object.assign(this, o); } }, Color: class {}, Points: class {}
 };
+console.log('Gischt in der Furt');
+{
+  useMap('taiga'); const added = [], fx = createEffects(THREE, { add: o => added.push(o) }, true), car = new Vehicle(new MudField(map.tiles), [], []); car.setCar('fourby'); car.place(-10.24, 95, 0); check(added.length === 3, 'ein eigener Topf, nur auf Karten mit Wasser');
+  const go = (sec, gas) => { let top = 0; for (let n = 0; n < sec * 60; n++) { car.input.gas = gas; car.input.steer = 0; for (let k = 0; k < 4; k++) car.step(1 / 240); fx.step(car, 1 / 60); top = Math.max(top, fx.spray); } return top; };
+  check(go(1, 0.6) === 0 && car.wade === 0, 'an Land keine Gischt'); car.place(-10.24, 118, 0); go(3, 0); check(fx.spray === 0 && car.wade > 0.4, 'im Stand keine Gischt'); car.place(-10.24, 110, 0); const full = go(4, 0.8); check(full > 8 && full <= SPRAY_MAX && car.wade > 0.3, 'Fahrt durch die Furt spritzt', `bis ${full} Tropfen, Wattiefe ${car.wade.toFixed(2)} m`);
+  fx.setLevel(2); go(2, 0); car.place(-10.24, 110, 0); const low = go(4, 0.8); check(low < full * 0.45 && low <= SPRAY_MAX * 0.2, 'niedrige Stufe: stark gedrosselt', `bis ${low}`); go(3, 0); car.place(0, 0, 0); go(3, 0); check(fx.spray === 0, 'alles klingt wieder ab'); useMap('forst');
+}
 console.log('Partikel und Klang während der Fahrt');
 {
   const added = [], fx = createEffects(THREE, { add: o => added.push(o) }), p = page(), s = new Sound(null, FakeAudio); s.listen(p); p.touch(); await wait(20);

@@ -5,6 +5,7 @@ import { Sound, sounds } from '../js/audio.js';
 import { MudField } from '../js/mudpatch.js';
 import { Vehicle } from '../js/physics.js';
 import * as T from '../js/track.js';
+import { map, useMap } from '../js/maps.js';
 
 let failed = 0;
 const check = (ok, name, info = '') => { if (!ok) failed++; console.log(`${ok ? '  ok  ' : 'FEHLER'} ${name}${info ? '  – ' + info : ''}`); };
@@ -80,15 +81,16 @@ function measure(d) {
 }
 
 /* ---------- Fahrt mit Ton ---------- */
-async function studio(key, z, { off = 0, low = false, drive = key === 'fourby' ? 1 : 0, solo = null, anchors = [], cargo = 'none' } = {}) {
+/* x: gerade Fahrt entlang z auf der gerade gewählten Karte, sonst Hauptlinie des Forstwegs */
+async function studio(key, z, { x = null, off = 0, low = false, drive = key === 'fourby' ? 1 : 0, solo = null, anchors = [], cargo = 'none' } = {}) {
   const s = new Sound(null, RenderAudio), on = {}; s.listen({ addEventListener: (n, f) => { on[n] = f; } }); on.pointerup(); await wait(1);
-  const car = new Vehicle(new MudField(T.MUD_TILES), T.trackObstacles(), anchors); car.setCar(key); car.place(T.pathX(z) + off, z, T.pathYaw(z)); car.low = low; car.drive = drive; car.hitch(cargo); s.note(car);
-  if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click', 'timber'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
+  const lineX = x === null ? T.pathX : () => x, car = new Vehicle(new MudField(map.tiles), map.obstacles(), anchors); car.setCar(key); car.place(lineX(z) + off, z, x === null ? T.pathYaw(z) : 0); car.low = low; car.drive = drive; car.hitch(cargo); s.note(car);
+  if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click', 'timber', 'water', 'planks'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
   const names = new Map(Object.entries(s.buf).map(([k, b]) => [b, k])), c = s.ctx;
   const run = (sec, gas = 0, each) => {
     const N = Math.round(sec * FPS), out = new Float32Array(N * FRAME); c.driving = true;
     for (let n = 0; n < N; n++) {
-      const turn = Math.atan2(T.pathX(car.p[2] + 4) + off - car.p[0], 4) - car.yaw(); car.input.steer = turn > 0.05 ? 1 : turn < -0.05 ? -1 : 0; car.input.gas = gas; each?.(n / FPS);
+      const turn = Math.atan2(lineX(car.p[2] + 4) + off - car.p[0], 4) - car.yaw(); car.input.steer = turn > 0.05 ? 1 : turn < -0.05 ? -1 : 0; car.input.gas = gas; each?.(n / FPS);
       for (let k = 0; k < 4; k++) car.step(1 / 240); car.mud.relax(1 / 60); for (const p of car.mud.tiles) p.dirty = false;
       const { hit, rub, bump } = car; car.hit = car.rub = car.bump = 0; s.update(car, 1 / 60, hit, rub, bump); c.render(out, n * FRAME);
     }
@@ -172,6 +174,19 @@ console.log('Holzanhänger');
   check(bent.wood > 0.05 && all.every(o => o.wood < 0.32 && (o.h.hitch || 0) <= 8), 'Ladung knarzt bei Verwindung, die Deichsel klopft nur gelegentlich', all.map(o => `${o.wood.toFixed(2)} / ${o.h.hitch || 0}×`).join(', '));
   const solo = await studio('fourby', 308, { low: true, drive: 2, cargo: 'heavy', solo: ['timber'] }); solo.s.shot = () => {}; const m = measure(solo.run(12, 0.6)); check(m.peak > 0.005 && m.high < -22 && m.spike < 0.03, 'Knarzen allein: tief und weich', `${m.rms.toFixed(1)} dB, über 1 kHz ${m.high.toFixed(1)} dB, größte Spitze ${m.spike.toFixed(3)}`);
   const q = await studio('fourby', 22, { cargo: 'heavy' }); q.run(2, 0.5); q.heard(); q.car.place(T.pathX(136), 136, T.pathYaw(136)); q.run(0.2); q.car.hitch('light'); q.run(0.2); q.car.hitch('none'); q.run(0.3); check(!q.heard().hitch && q.v('timber') === 0, 'Reset, Ladungswechsel und Abkuppeln klopfen nicht');
+}
+
+console.log('Taiga: Furt und Knüppeldamm');
+{
+  const off = await studio('fourby', 22); off.run(2, 0.6); check(off.v('water') === 0 && off.v('planks') === 0, 'auf dem Forstweg ist davon nichts zu hören');
+  useMap('taiga');
+  for (const [name, x, z, sec, knobs, opt] of [['Furt', -10.24, 104, 9, ['water'], {}], ['Furt mit Anhänger', -10.24, 104, 9, ['water'], { cargo: 'heavy' }], ['Knüppeldamm', 20.48, 412, 10, ['planks'], {}], ['Knüppeldamm mit Anhänger', 20.48, 412, 10, ['planks'], { cargo: 'heavy' }], ['Bohlenspur im Fluss', 18, 100, 9, ['water', 'planks'], {}]]) {
+    const q = await studio('fourby', z, { x, low: true, drive: 2, ...opt }); q.run(0.5); q.heard(); const n0 = q.c.nodes, top = {}; const m = measure(q.run(sec, 0.7, () => { for (const k of knobs) top[k] = Math.max(top[k] || 0, q.v(k)); })), n = Object.values(q.heard()).reduce((a, b) => a + b, 0);
+    check(m.nan === 0 && m.peak < 0.8 && q.c.drive < 1 && q.c.hard === 0 && q.c.bad === 0 && q.c.nodes - n0 === n, name + ': sauber, geglättet, nichts kappt', `Spitze ${m.peak.toFixed(2)}, über 1 kHz ${m.high.toFixed(1)} dB, über 3 kHz ${m.high3.toFixed(1)} dB`); check(knobs.every(k => top[k] > 0.12) && m.high < -20 && m.high3 < -40, name + ': hörbar und dumpf', knobs.map(k => `${k} ${top[k].toFixed(2)}`).join(', '));
+    const s = await studio('fourby', z, { x, low: true, drive: 2, solo: knobs, ...opt }); s.s.shot = () => {}; const o = measure(s.run(sec, 0.7)); check(o.peak > 0.01 && o.high < -24 && o.high3 < -45 && o.spike < 0.05, name + ' allein: kein Zischen, kein Knistern', `${o.rms.toFixed(1)} dB, über 1 kHz ${o.high.toFixed(1)} dB, größte Spitze ${o.spike.toFixed(3)}`);
+  }
+  const s = await studio('fourby', 118, { x: -10.24 }); s.run(3, 0); const calm = s.v('water'); s.car.input.gas = 0; s.run(4, 0.8); const go = Math.max(s.v('water'), s.s.wash); check(calm > 0.02 && calm < go * 0.95, 'im Stand plätschert es leiser als in Fahrt', `${calm.toFixed(2)} gegen ${go.toFixed(2)}`); s.car.place(0, 10, 0); s.run(3, 0); check(s.v('water') === 0, 'an Land wieder still');
+  useMap('forst');
 }
 
 console.log('Dauerlauf');
