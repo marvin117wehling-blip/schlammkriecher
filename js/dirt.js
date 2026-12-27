@@ -3,7 +3,7 @@
 
    Aufbau: Die Karosserie besteht aus vielen kleinen Körpern ohne sinnvolle Lack-UVs. Der Dreck richtet sich
    deshalb nach der Lage am Auto (Abstand zum Radlauf, Höhe über dem Schweller), nicht nach UVs. Das Muster der
-   Spritzer liegt auf einer Kastenprojektion in Metern (Attribut uv, siehe Build in world.js), dadurch verzerrt nichts.
+   Spritzer liegt auf einer Kastenprojektion in Metern (Attribut uv, siehe Build in geo.js), dadurch verzerrt nichts.
    Der Zusatz braucht nur eine Textur, keine Ableitungen und keine Erweiterungen. Er liest den Stand aus Uniforms,
    gerechnet wird je Bild also nur mit acht Zahlen.
    ===================================================================== */
@@ -87,15 +87,27 @@ material.clearcoatRoughness = min(1.0, material.clearcoatRoughness + haze * 0.5)
 #endif
 `;
 
-/* Setzt den Dreck auf ein Standard- oder Physical-Material. shared: Uniforms des Autos, wheel: eigene Uniforms des Rades */
-export function dirty(material, shared, wheel = null) {
+/* Leuchten glimmen in ihrer eigenen Farbe (Standlicht, ohne echte Lichtquelle). Matsch darüber dunkelt sie ab. */
+const LAMP = `
+#include <emissivemap_fragment>
+totalEmissiveRadiance += vColor.rgb * vColor.rgb * 1.5 * (1.0 - 0.92 * mudMatte);
+`;
+/* Scheiben: getönt durchsichtig. Spiegelung und Matsch decken, sonst wirkte beides mit ausgeblendet. */
+const GLASS = `
+diffuseColor.a = max(clamp(diffuseColor.a + dot(outgoingLight, vec3(0.4, 0.8, 0.3)), 0.0, 0.96), mudMatte);
+#include <opaque_fragment>
+`;
+
+/* Setzt den Dreck auf ein Standard- oder Physical-Material. shared: Uniforms des Autos, wheel: eigene Uniforms des Rades, kind: 'LAMP' oder 'GLASS' */
+export function dirty(material, shared, wheel = null, kind = '') {
   if (wheel) material.defines = { ...material.defines, WHEEL: '' };
   material.onBeforeCompile = s => {
     Object.assign(s.uniforms, shared, wheel);
     s.vertexShader = patch(s.vertexShader, [['#include <common>', '#include <common>\nvarying vec3 vCar; varying vec2 vDirt;'], ['#include <begin_vertex>', '#include <begin_vertex>\nvCar = position; vDirt = uv * 0.8;']]);
-    s.fragmentShader = patch(s.fragmentShader, [['#include <common>', '#include <common>' + HEAD], ['#include <color_fragment>', COLOR], ['#include <roughnessmap_fragment>', ROUGH], ['#include <metalnessmap_fragment>', METAL], ['#include <lights_physical_fragment>', COAT]]);
+    s.fragmentShader = patch(s.fragmentShader, [['#include <common>', '#include <common>' + HEAD], ['#include <color_fragment>', COLOR], ['#include <roughnessmap_fragment>', ROUGH], ['#include <metalnessmap_fragment>', METAL], ['#include <lights_physical_fragment>', COAT],
+      ...(kind === 'LAMP' ? [['#include <emissivemap_fragment>', LAMP]] : kind === 'GLASS' ? [['#include <opaque_fragment>', GLASS]] : [])]);
   };
-  material.customProgramCacheKey = () => 'dreck' + (wheel ? 'R' : '');
+  material.customProgramCacheKey = () => 'dreck' + (wheel ? 'R' : '') + kind;
   return material;
 }
 /* Gemeinsame Uniforms eines Autos. place und rise beschreiben die Maße des Modells (siehe HEAD) */
