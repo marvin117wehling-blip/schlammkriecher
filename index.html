@@ -24,6 +24,7 @@
   <div id="status" data-s="0"><i></i><span id="stTxt">Frei</span><span id="kmh">0 km/h</span></div>
   <div class="row"><span>Einsinktiefe</span><b id="sinkV">0 cm</b><div class="bar"><i id="sinkB"></i></div></div>
   <div class="row"><span>Schlupf</span><b id="slipV">0 %</b><div class="bar"><i id="slipB"></i></div></div>
+  <div id="wade" hidden><span>Wattiefe</span><b id="wadeV"></b></div>
   <div id="haul" hidden><i></i><span id="haulTxt"></span></div>
   <div id="note"></div>
 </div>
@@ -53,7 +54,7 @@
   </div>
 </div>
 <div id="arrive" role="status" hidden>
-  <p><b>An der Forsthütte angekommen.</b><span id="earned"></span></p>
+  <p><b id="arriveT"></b><span id="earned"></span></p>
   <button id="goOn">Weiterfahren</button><button id="toGarage">Garage</button><button id="again">Neustart</button>
 </div>
 <div id="garage" role="dialog" aria-modal="true" aria-label="Garage" hidden>

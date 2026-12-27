@@ -1,6 +1,7 @@
 /* =====================================================================
    Wald und Bodenbewuchs: Kiefern, Fichten und Birken, Unterholz, Felsen, Stümpfe, umgefallene Stämme.
-   Standorte der Bäume, Felsen und Stümpfe kommen aus track.js (SCENERY), dort stehen auch ihre Hindernisse.
+   Standorte der Bäume, Felsen und Stümpfe liefert die Karte (map.scenery), dort stehen auch ihre Hindernisse.
+   scatter() und trees() hier gelten für den Forstweg, andere Karten bringen eigene mit (maps.js).
    Alles, was hier dazukommt (scatter), ist reine Zierde ohne Hindernis und steht deshalb neben der Spur
    oder so weit draußen, dass kein Auto hinkommt.
 
@@ -12,7 +13,8 @@ import { clamp, lerp, smooth, rgb } from './config.js';
 import { Build } from './geo.js';
 import { GAIN, LEAF } from './textures.js';
 import { patch } from './ground.js';
-import { hardHeight, groundHeight, pitDepth, hollow, twist, trailDist, edgeL, edgeR, SCENERY, HUT, PILE, GOAL } from './track.js';
+import { map } from './maps.js';
+import { pitDepth, hollow, twist, trailDist, edgeL, edgeR, SCENERY, HUT, PILE, GOAL } from './track.js';
 
 /* Feste, vom Streckenbau unabhängige Zufallswerte */
 export const hash = (a, b, k = 0) => { const s = Math.sin(a * 12.9898 + b * 78.233 + k * 37.719) * 43758.5453; return s - Math.floor(s); };
@@ -117,11 +119,11 @@ export function trees() {
 export function sceneryMaterials(THREE, tex) {
   const std = (t, bump) => { const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: t.color, bumpMap: t.detail, bumpScale: bump, roughnessMap: t.detail }); m.color.setScalar(GAIN); return m; };
   /* Blattwerk: ausgestanzt statt durchsichtig. Die Normalen der Krone gelten für beide Seiten einer Karte, sonst wäre jede zweite schwarz. */
-  const leaf = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex.foliage.color, alphaTest: 0.5, side: THREE.DoubleSide }); leaf.color.setScalar(GAIN);
+  const leaf = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex.foliage.color, alphaTest: 0.5, side: THREE.DoubleSide }); leaf.color.setRGB(...map.biome.leaf.map(v => v * GAIN));
   leaf.onBeforeCompile = s => { s.fragmentShader = patch(s.fragmentShader, [['#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'],
     ['#include <color_fragment>', 'diffuseColor.rgb *= clamp(vColor, 0.0, 0.3);']]); };               // Winzige ferne Dreiecke rechnen am Rand sonst Farben weit über ihre Eckwerte hinaus und funkeln
   leaf.customProgramCacheKey = () => 'laub';
-  return { bark: std(tex.bark, 0.03), wood: std(tex.wood, 0.008), plank: std(tex.planks, 0.012), rock: std(tex.rock, 0.06), cut: std(tex.cut, 0.006), leaf };
+  return { bark: std(tex.bark, 0.03), wood: std(tex.wood, 0.008), plank: std(tex.planks, 0.012), rock: std(tex.rock, 0.06), cut: std(tex.cut, 0.006), leaf, ...(map.birchBark ? { birch: std(tex.birch, 0.012) } : {}) };
 }
 export const SCALE = { bark: 0.8, rock: 0.55, wood: 1.1, plank: 0.72 };   // Kacheln je Meter
 
@@ -131,14 +133,17 @@ const ZONE = 40, STEM = { pine: { h: 9.2, r: 0.205, hex: 0x635648 }, spruce: { h
 
 /* cast: Körper, die Schatten werfen dürfen (siehe setLevel in world.js) */
 export function createForest(THREE, scene, mats, cast) {
+  const { hardHeight, groundHeight, scenery } = map, WX = map.zone;
   const m = new THREE.Matrix4(), col = new THREE.Color(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), zones = new Map();
-  const zone = z => { const k = Math.floor(z / ZONE); if (!zones.has(k)) zones.set(k, { mid: (k + 0.5) * ZONE, swap: [], plants: [] }); return zones.get(k); };
+  /* Abschnitte: 40 m entlang z. Breite Karten teilen zusätzlich in x (map.zone), sonst liegt die Mitte dort immer beim Auto. */
+  const key = o => `${Math.floor(o.x / WX)}|${Math.floor(o.z / ZONE)}`;
+  const zone = o => { const k = key(o); if (!zones.has(k)) zones.set(k, { mid: (Math.floor(o.z / ZONE) + 0.5) * ZONE, midX: WX < 1e6 ? (Math.floor(o.x / WX) + 0.5) * WX : null, swap: [], plants: [] }); return zones.get(k); };
   const stand = o => m.compose(P.set(o.x, hardHeight(o.x, o.z) + (o.dy || o.lift || 0), o.z), Q.setFromAxisAngle(UP, o.yaw), S.setScalar(o.s));
   const make = (geo, mat, items, { shadow = false, casts = false, place = stand, tint } = {}) => {
     const im = new THREE.InstancedMesh(geo, mat, items.length); items.forEach((o, i) => { im.setMatrixAt(i, place(o)); if (tint) col.setRGB(...tint(o)); else col.setScalar(o.tint || 1); im.setColorAt(i, col); });
     im.receiveShadow = shadow; im.computeBoundingSphere(); scene.add(im); if (casts) cast.push(im); return im;
   };
-  const split = items => { const by = new Map(); for (const o of items) { const k = Math.floor(o.z / ZONE); if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by.values()]; };
+  const split = items => { const by = new Map(); for (const o of items) { const k = key(o); if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by.values()]; };
   const leafy = f => { const b = new Build(); f(b); return b.geo(); };
 
   /* Kronen tragen ihre Schattenrauten hinten in derselben Geometrie. Beim Zeichnen der Schattenkarte wird nur der Ausschnitt umgestellt:
@@ -159,12 +164,16 @@ export function createForest(THREE, scene, mats, cast) {
     return b.geo(0.5);
   }
   const tone = { pine: rgb(STEM.pine.hex), spruce: rgb(STEM.spruce.hex), birch: rgb(STEM.birch.hex) }, bark = o => tone[o.kind].map(v => v * o.tint);
-  const stemAt = o => { const k = STEM[o.kind]; return m.compose(P.set(o.x, hardHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.yaw), S.set(o.s * k.r / 0.2, (o.s * k.h + o.lift) / 9, o.s * k.r / 0.2)); };
+  const WHITE = rgb(0xc9c7bd), stemAt = o => { const k = STEM[o.kind]; return m.compose(P.set(o.x, hardHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.yaw), S.set(o.s * k.r / 0.2, (o.s * k.h + o.lift) / 9, o.s * k.r / 0.2)); };
   const crowns = {}; for (const k in STEM) crowns[k] = [leafyCrown(b => CROWNS[k](b, true)), leafyCrown(b => CROWNS[k](b, false))];
-  for (const part of split(trees())) {
-    const Z = zone(part[0].z), near = part.filter(o => o.near), far = part.filter(o => !o.near);
-    if (near.length) Z.swap.push([make(stems[0], mats.bark, near, { shadow: true, casts: true, place: stemAt, tint: bark }), stems]);
-    if (far.length) make(stems[1], mats.bark, far, { place: stemAt, tint: bark });
+  for (const part of split((map.trees || trees)())) {
+    const Z = zone(part[0]), near = part.filter(o => o.near), far = part.filter(o => !o.near);
+    // Karten mit eigener Birkenrinde (mats.birch) bekommen für die Birken einen zweiten Satz Stämme
+    for (const [mat, own] of mats.birch ? [[mats.bark, o => o.kind !== 'birch'], [mats.birch, o => o.kind === 'birch']] : [[mats.bark, () => true]]) {
+      const tint = mat === mats.bark ? bark : o => WHITE.map(v => v * o.tint), a = near.filter(own), b = far.filter(own);
+      if (a.length) Z.swap.push([make(stems[0], mat, a, { shadow: true, casts: true, place: stemAt, tint }), stems]);
+      if (b.length) make(stems[1], mat, b, { place: stemAt, tint });
+    }
     for (const k in crowns) for (const [l, fine] of [[near, true], [far, false]]) { const own = l.filter(o => o.kind === k); if (!own.length) continue; const im = make(crowns[k][fine ? 0 : 1], mats.leaf, own, { casts: fine }); if (fine) { im.customDepthMaterial = opaque; im.onBeforeShadow = shadeOn; im.onAfterShadow = shadeOff; Z.swap.push([im, crowns[k]]); } }
   }
 
@@ -176,15 +185,15 @@ export function createForest(THREE, scene, mats, cast) {
     for (const [t0, t1] of [[0, 0.5], [0.5, 1]]) { const [a0, a1] = row(t0), [b0, b1] = row(t1); for (const q of [a0, b0, a1, a1, b0, b1]) { b.pos.push(...q.p); b.nor.push(0, 1, 0); b.col.push(...[0, 1, 2].map(i => lerp(A[i], B[i], q.t))); b.uv.push(...q.uv); } }
   }
   const shrub = leafy(b => { for (let k = 0; k < 2; k++) for (let i = 0; i < 5 - k; i++) { const a = (i + k * 0.5) / (5 - k) * TAU, l = 0.68 - 0.16 * k; bough(b, 'broad', [0, 0.02 + 0.08 * k, 0], a + 0.2 * Math.sin(i * 7), l, l * 0.95, 0.55 + 0.75 * k, 0.45, (i % 2 ? 1 : -1) * 0.45, 2, 0, 0x272d18, [0x55633a, 0x495733, 0x64683c][i % 3], 1.4); } });
-  const more = scatter(), low = o => { o.dy = -0.04; return o; };
-  for (const [geo, items] of [[tuft, more.grass], [fern, more.fern], [shrub, SCENERY.bush]]) for (const part of split(items.map(o => low({ ...o })))) { part.sort((a, b) => hash(a.x, a.z, 7) - hash(b.x, b.z, 7)); const im = make(geo, mats.leaf, part, { shadow: true }); zone(part[0].z).plants.push({ im, n: part.length }); }
+  const more = (map.scatter || scatter)(), low = o => { o.dy = -0.04; return o; };
+  for (const [geo, items] of [[tuft, more.grass], [fern, more.fern], [shrub, scenery.bush]]) for (const part of split(items.map(o => low({ ...o })))) { part.sort((a, b) => hash(a.x, a.z, 7) - hash(b.x, b.z, 7)); const im = make(geo, mats.leaf, part, { shadow: true }); zone(part[0]).plants.push({ im, n: part.length }); }
 
   /* Felsen und Stümpfe: Größe wie ihre Hindernisse in track.js */
   const rock = new Build(SCALE.rock); boulder(rock, 14, 7, 0x827d71); const rockGeo = moss(rock.geo(0.72), 0x4b5429, 0.45, 0.95);
-  for (const part of split(SCENERY.rock)) make(rockGeo, mats.rock, part, { shadow: true, casts: true });
+  for (const part of split(scenery.rock)) make(rockGeo, mats.rock, part, { shadow: true, casts: true });
   const sb = new Build(SCALE.bark), ring = (y, r, lobe) => list(15, i => { const a = i / 15 * TAU, q = r * (1 + lobe * (0.5 + 0.5 * Math.cos(a * 5))); return [Math.cos(a) * q, y + (y > 0.3 ? 0.03 * Math.sin(a * 3) : 0), Math.sin(a) * q]; });
   sb.round('y', 0, 0, 3).loft([ring(-0.25, 0.42, 0.75), ring(0.02, 0.37, 0.6), ring(0.16, 0.315, 0.2), ring(0.43, 0.29, 0.04)], 0x5f4e3e, false);
-  const top = new Build(); cutFace(top, 'y', 0, 0.425, 0, 0.292, 15, 1); make(moss(sb.geo(0.5), 0x47502a, 0.05, 0.7, 0.8), mats.bark, SCENERY.stump, { shadow: true, casts: true }); make(top.geo(), mats.cut, SCENERY.stump, { shadow: true });
+  const top = new Build(); cutFace(top, 'y', 0, 0.425, 0, 0.292, 15, 1); make(moss(sb.geo(0.5), 0x47502a, 0.05, 0.7, 0.8), mats.bark, scenery.stump, { shadow: true, casts: true }); make(top.geo(), mats.cut, scenery.stump, { shadow: true });
 
   /* Umgefallene Stämme: liegen am Hang auf, Wurzelteller an einem Ende, oben bemoost */
   const lb = new Build(SCALE.bark), lr = (x, r) => list(10, i => { const a = i / 10 * TAU, q = r * (1 + 0.06 * Math.sin(i * 2.2 + x * 3)); return [x, Math.sin(a) * q, Math.cos(a) * q + 0.07 * Math.sin(x * 1.3)]; });
@@ -196,14 +205,15 @@ export function createForest(THREE, scene, mats, cast) {
     return m.compose(P.set(o.x, Math.max((ya + yb) / 2, groundHeight(o.x, o.z)) + 0.14 * o.s, o.z), Q, S.setScalar(o.s));
   } });
 
-  let L = LEVELS[0], last = NaN;
+  let L = LEVELS[0], last = NaN, lastX = 0;
   return {
+    shapes: [...stems, ...Object.values(crowns).flat()],     // auch die gerade nicht gezeigten, zum Freigeben
     setLevel(level) { L = LEVELS[level]; last = NaN; for (const Z of zones.values()) for (const p of Z.plants) p.im.count = Math.ceil(p.n * L.plants); },
     /* Tauscht nur Zeiger und Sichtbarkeit, und das erst, wenn das Auto 2 m weiter ist */
     update(p) {
-      if (Math.abs(p[2] - last) < 2) return; last = p[2];
+      if (Math.abs(p[2] - last) < 2 && (WX > 1e6 || Math.abs(p[0] - lastX) < 2)) return; last = p[2]; lastX = p[0];
       for (const Z of zones.values()) {
-        const d = Math.max(0, Math.abs(Z.mid - last) - ZONE / 2), fine = d < L.fine ? 0 : 1, show = d < L.reach;
+        const dz = Math.max(0, Math.abs(Z.mid - last) - ZONE / 2), dx = Z.midX === null ? 0 : Math.max(0, Math.abs(Z.midX - lastX) - WX / 2), d = Math.sqrt(dx * dx + dz * dz), fine = d < L.fine ? 0 : 1, show = d < L.reach;
         for (const [im, geos] of Z.swap) im.geometry = geos[fine];
         for (const q of Z.plants) q.im.visible = show;
       }

@@ -3,9 +3,9 @@
    Einzige Quelle für Physik-Abfrage UND Mesh-Verformung.
    ===================================================================== */
 import { TUNE, clamp, lerp, smooth, rgb } from './config.js';
-import { groundHeight, mudDepth, hardHeight } from './track.js';
+import { map } from './maps.js';
 
-/* Schicht 1 (harter Untergrund) ist analytisch und steht in track.js */
+/* Schicht 1 (harter Untergrund) kommt aus der Karte, siehe maps.js */
 export const CELL = 0.16, N = 64, TILE = N * CELL;
 export const MUD_X0 = -5.12, MUD_Z0 = 6.4;                 // Ursprung des durchgehenden Zellrasters
 
@@ -19,8 +19,8 @@ export class MudPatch {
     this.t = new Float32Array(N * N);      // aktuelle Dicke – Quelle für Physik UND Mesh
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const x = this.x0 + i * CELL, z = this.z0 + j * CELL;
-      this.hard[j * N + i] = groundHeight(x, z);
-      this.t0[j * N + i] = mudDepth(x, z);
+      this.hard[j * N + i] = map.groundHeight(x, z);
+      this.t0[j * N + i] = map.mudDepth(x, z);
     }
     // Rand zum festen Gelände: rim = 0 bleibt immer unverformt, damit dort nie eine Stufe entsteht
     this.rim = new Float32Array(N * N).fill(1); this.open = [false, false, false, false];
@@ -55,7 +55,7 @@ export class MudField {
   get(i, j) { const p = this.tile(i, j); return p ? p.t[(j & 63) * N + (i & 63)] : 0; }
   get0(i, j) { const p = this.tile(i, j); return p ? p.t0[(j & 63) * N + (i & 63)] : 0; }
   rim(i, j) { const p = this.tile(i, j); return p ? p.rim[(j & 63) * N + (i & 63)] : 0; }
-  hardAt(i, j) { const p = this.tile(i, j); return p ? p.hard[(j & 63) * N + (i & 63)] : hardHeight(MUD_X0 + i * CELL, MUD_Z0 + j * CELL); }
+  hardAt(i, j) { const p = this.tile(i, j); return p ? p.hard[(j & 63) * N + (i & 63)] : map.hardHeight(MUD_X0 + i * CELL, MUD_Z0 + j * CELL); }
   add(i, j, d) {
     const p = this.tile(i, j); if (!p) return 0;
     const a = i & 63, b = j & 63, k = b * N + a, old = p.t[k];
@@ -165,10 +165,11 @@ function snapEdge(P, Nn, first, step) {
 }
 /* ---------- Mesh-Update: liest direkt aus MudPatch.t (Mesh wird in world.js angelegt) ----------
    Schreibt Höhen, Normalen, Farbe (a = Schlammanteil) und die Nässekarte der Kachel. Nur für Kacheln mit dirty. */
-const MUD_FRESH = rgb(0x574736), MUD_DEEP = rgb(0x2f241a), MUD_HIGH = rgb(0x837158), V = N + 1;
+const LOAM = { fresh: rgb(0x574736), deep: rgb(0x2f241a), high: rgb(0x837158) }, V = N + 1;
 /* Legt die festen Felder für die Darstellung an. level = Höhe, bis zu der Wasser stehen kann: knapp unter der
    unberührten Oberfläche, von Stelle zu Stelle etwas verschieden. Ausgefahrene Rillen laufen dadurch von selbst voll. */
 export function prepareLook(mud, p) {
+  p.tone = map.tone(p) || LOAM;                              // Farben des Schlamms: Lehm, wenn die Karte nichts anderes vorgibt
   p.H = new Float32Array((V + 2) * (V + 2)); p.wob = new Float32Array(V * V); p.level = new Float32Array(V * V); p.soak = new Float32Array(V * V); p.pool = new Float32Array(V * V);
   p.wet = new Uint8Array(N * N * 4);
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
@@ -194,7 +195,7 @@ function writeWet(p) {
   return changed;
 }
 export function refreshPatch(mud, p) {
-  const Q = V + 2, H = p.H, gi = p.tx * N, gj = p.tz * N, A = p.mesh.geometry.attributes, P = A.position.array, Nn = A.normal.array, C = A.color.array;
+  const Q = V + 2, H = p.H, gi = p.tx * N, gj = p.tz * N, A = p.mesh.geometry.attributes, P = A.position.array, Nn = A.normal.array, C = A.color.array, { fresh: MUD_FRESH, deep: MUD_DEEP, high: MUD_HIGH } = p.tone;
   for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) H[j * Q + i] = mud.hardAt(gi + i - 1, gj + j - 1) + mud.get(gi + i - 1, gj + j - 1);
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
     const n = j * V + i, k = n * 3, c = n * 4, h = (j + 1) * Q + i + 1, y = H[h];

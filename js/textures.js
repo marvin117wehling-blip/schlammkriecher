@@ -164,6 +164,14 @@ export const SHEETS = {
     for (let n = 0; n < N; n++) { const v = 1 - Math.abs(a[n] - 0.5) * 6, fur = smooth(0.2, 0.95, v); h[n] = clamp((1 - fur) * 0.75 + f[n] * 0.35, 0, 1); r[n] = 0.95; for (let c = 0; c < 3; c++) C[n * 3 + c] = lerp(lerp(A[c], M[c], smooth(0.55, 0.75, f[n]) * 0.5), B[c], fur * 0.85) * (0.75 + 0.5 * f[n]); }
     return { color: colorImage(K, K, C), detail: detailImage(K, K, h, r) };
   },
+  /* Birkenrinde: hell, quer liegende dunkle Korkwarzen, ein paar aufgerissene schwarze Stellen */
+  birch() {
+    const N = K * K, C = field(N * 3), h = field(N), r = field(N).fill(0.86), a = fbm(K, K, 3, 8, 4, 45), f = fbm(K, K, 12, 40, 2, 46), dark = field(N), rnd = random(47), A = rgb(0xd8d5ca), B = rgb(0x9f9a8c), D = rgb(0x1d1915);
+    for (let i = 0; i < 95; i++) stamp(K, K, rnd() * K, rnd() * K, 4 + 17 * rnd() ** 2, 0.9 + 1.1 * rnd(), 0.08 * (rnd() - 0.5), (n, d) => { dark[n] = Math.max(dark[n], Math.min(1, d * 2.2) * 0.85); });
+    for (let i = 0; i < 9; i++) { const x = rnd() * K, y = rnd() * K, s = 7 + rnd() * 9; stamp(K, K, x, y, s, s * 0.7, 0.3 * rnd(), (n, d) => { dark[n] = Math.max(dark[n], smooth(0.2, 0.7, d + (f[n] - 0.5) * 0.9)); }); }
+    for (let n = 0; n < N; n++) { h[n] = clamp(0.62 + 0.3 * (a[n] - 0.5) + 0.2 * (f[n] - 0.5) - 0.45 * dark[n], 0, 1); for (let c = 0; c < 3; c++) C[n * 3 + c] = lerp(lerp(B[c], A[c], smooth(0.3, 0.65, a[n])) * (0.86 + 0.28 * f[n]), D[c], dark[n] * 0.92); }
+    return { color: colorImage(K, K, C), detail: detailImage(K, K, h, r) };
+  },
   /* Verwittertes Holz: Maserung entlang v, ein paar Risse */
   wood() {
     const N = K * K, C = field(N * 3), h = field(N), r = field(N), a = fbm(K, K, 26, 2, 4, 51), b = fbm(K, K, 5, 1, 3, 52), A = rgb(0x8d7152), B = rgb(0x4a3827), W = rgb(0x9b9280);
@@ -308,6 +316,8 @@ function pebbles(S, rnd, count, r0, r1, C, h, r, tones) {
 }
 
 /* ---------- Übergabe an Three.js ---------- */
+/* Erst rechnen, wenn eine Karte sie braucht: der Forstweg startet dadurch so schnell wie bisher */
+const LATER = ['birch'];
 export const NO_TILE = { contact: true, axle: true, cut: true, foliage: true };
 /* Anisotropie je Qualitätsstufe [Farbe, Detail], zusätzlich durch die GPU begrenzt */
 const ANISO = [[4, 2], [2, 1], [1, 1]];
@@ -319,11 +329,14 @@ export function createTextures(THREE, renderer) {
     if (tile) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     all.push(t); return t;
   };
-  for (const name in SHEETS) { const s = SHEETS[name](), tile = !NO_TILE[name]; T[name] = { color: s.color ? texture(s.color, true, tile, s.mips) : null, detail: s.detail ? texture(s.detail, false, tile) : null }; }
+  const make = name => { const s = SHEETS[name](), tile = !NO_TILE[name]; return { color: s.color ? texture(s.color, true, tile, s.mips) : null, detail: s.detail ? texture(s.detail, false, tile) : null }; };
+  for (const name in SHEETS) if (!LATER.includes(name)) T[name] = make(name);
   grit = null; T.tyre.detail.channel = 1;                    // Reifen: eigene Koordinaten im Attribut uv1
-  return {
-    ...T, ms: performance.now() - t0,
+  const out = {
+    ...T, all, ms: performance.now() - t0,
     /* Wirkt erst nach erneutem Hochladen, deshalb nur beim Wechsel der Stufe */
     setLevel(level) { for (const t of all) { const a = Math.min(max, ANISO[level][t.colorSpace === THREE.SRGBColorSpace ? 0 : 1]); if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } } }
   };
+  for (const name of LATER) { let made = null; Object.defineProperty(out, name, { enumerable: true, get: () => made || (made = make(name)) }); }
+  return out;
 }

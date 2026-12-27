@@ -5,7 +5,8 @@
 import { TUNE, WINCH, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
 import { Trailer } from './trailer.js';
-import { hardHeight, groundHeight, edgeL, edgeR, Z_MIN, Z_MAX, OFFROAD, START } from './track.js';
+import { map } from './maps.js';
+import { wade, hullPoints } from './water.js';
 
 /* Erstes Hindernis (stehender Zylinder { x, z, r, top }), das die Strecke P0 → P1 schneidet, sonst null.
    margin = zusätzlicher Abstand, skip = eigener Anker am Seilende */
@@ -25,7 +26,7 @@ export function blocker(obst, x0, y0, z0, x1, y1, z1, margin, skip) {
 const BANK = { kind: 'Böschung', anchor: null };
 export function groundBlock(x0, y0, z0, x1, y1, z1, tol) {
   const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, d = Math.hypot(dx, dz);
-  for (let l = 0.5; l < d - 0.5; l += 0.4) { const t = l / d; if (groundHeight(x0 + dx * t, z0 + dz * t) > y0 + dy * t + tol) return BANK; }
+  for (let l = 0.5; l < d - 0.5; l += 0.4) { const t = l / d; if (map.groundHeight(x0 + dx * t, z0 + dz * t) > y0 + dy * t + tol) return BANK; }
   return null;
 }
 const ROPE_SCAN = 0.08, ROPE_PULL = 0.2;                     // m – beim Einhängen strenger als unter Zug, sonst flattert die Sperre
@@ -129,10 +130,11 @@ export class Vehicle {
   constructor(mud, obstacles, anchors) {
     this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []); this.trailer = new Trailer();
     this.p = [0, 1, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
-    this.m = new Float64Array(9);
+    this.m = new Float64Array(9); this.out = [0, 0];
     this.input = { gas: 0, brake: 0, steer: 0, winch: 0 };
+    this.wade = 0; this.wet = 0; this.hull = [];          // Wassertiefe an den Rädern (m) und eingetauchter Anteil des Rumpfs, siehe water.js
     this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
-    this.setCar('starter'); this.place(START.x, START.z, START.yaw);
+    this.setCar('starter'); this.place(map.START.x, map.START.z, map.START.yaw);
   }
   /* fit = eingebaute Stufen { tyre, lift, drive, low, air, winch }, ohne Angabe gelten genau CARS und WINCH */
   setCar(key, fit) {
@@ -152,7 +154,7 @@ export class Vehicle {
       this.wheels.push({ front, left, ax: (left ? 1 : -1) * s.track / 2, ay, az: front ? zf : zr, k, c: s.c[front ? 0 : 1],
         rest: stat + sag, minLen: Math.max(0.02, stat + sag - s.travel), load,
         len: stat, comp: sag, om: 0, rot: 0, dx: 0, dy: 0, gf: null, N: load, steer: 0,
-        slipV: 0, sink: 0, mud: 0, clog: 0, spray: 0, wx: 0, wy: 0, wz: 0, gy: 0, fx: 0, fz: 1 });
+        slipV: 0, sink: 0, mud: 0, wade: 0, clog: 0, spray: 0, wx: 0, wy: 0, wz: 0, gy: 0, fx: 0, fz: 1 });
     }
     // Unterboden (15), Stoßfänger (4) und Dach (4)
     this.pts = [];
@@ -162,8 +164,14 @@ export class Vehicle {
       this.pts.push({ x: b * (w / 2 - 0.1), y: yb + 0.12, z: e > 0 ? zf + s.R + 0.33 : zr - s.R - 0.25, belly: false, pen: 0 });
       this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false, pen: 0 });
     }
+    this.hull = hullPoints(w * 0.4, yb, zr - 0.2, zf + 0.35); this.wade = 0; this.wet = 0;
     this.steer = 0; this.rev = 0; this.revT = 0; this.belly = 0; this.bellyLoad = 0; this.stuckT = 0; this.state = 0; this.slip = 0; this.sink = 0; this.speed = 0;
     this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0;
+  }
+  /* Neue Karte (nach useMap): Schlamm, Hindernisse und Anker tauschen, Seil und Anhänger lösen, am Start absetzen */
+  enter(mud, obstacles, anchors) {
+    this.mud = mud; this.obst = obstacles; this.winch.setAnchors(anchors); this.trailer.load('none');
+    this.steer = 0; this.slip = 0; this.sink = 0; this.belly = 0; this.bellyLoad = 0; this.place(map.START.x, map.START.z, map.START.yaw);
   }
   /* Umbau an Ort und Stelle: Lage bleibt, nur die Höhe folgt dem neuen Fahrwerk. Das Auto steht danach still. */
   refit(key, fit) {
@@ -178,7 +186,7 @@ export class Vehicle {
   hitch(key) { this.trailer.load(key); if (this.trailer.on) this.trailer.align(this, this.yaw()); }
   /* App-Wechsel mit Anhänger: das Gespann steht still, Lage und Knickwinkel bleiben */
   halt() { if (!this.trailer.on) return; this.v.fill(0); this.w.fill(0); for (const w of this.wheels) w.om = w.dx = w.dy = 0; this.trailer.rest(); }
-  surface(x, z) { return hardHeight(x, z) + this.mud.thickness(x, z); }
+  surface(x, z) { return map.hardHeight(x, z) + this.mud.thickness(x, z); }
   place(x, z, yaw) {
     const s = this.spec; let top = -9; this.winch.detach();
     for (const w of this.wheels) {
@@ -186,8 +194,8 @@ export class Vehicle {
       top = Math.max(top, this.surface(cx, cz)); w.om = w.dx = w.dy = w.slipV = 0; w.gf = null;
     }
     this.p = [x, top + s.comH + 0.04, z]; this.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
-    this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0;
-    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0; for (const b of this.pts) b.pen = 0;
+    this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0; this.wade = 0; this.wet = 0;
+    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0; for (const w of this.wheels) w.wade = 0; for (const b of this.pts) b.pen = 0;
     this.updateMatrix();
     if (this.trailer.on) this.trailer.align(this, yaw);
   }
@@ -243,7 +251,7 @@ export class Vehicle {
     tq = (tq - engBrake) * dirDrive;
 
     /* --- Räder --- */
-    const comp = [0, 0, 0, 0];
+    const comp = [0, 0, 0, 0], grip = map.grip;
     const air = this.aired * s.air;                          // 0 = Straßendruck, 1 = voller Geländedruck
     let slipMax = 0, sinkMax = 0, wheelLoad = 0;
     for (let i = 0; i < 4; i++) {
@@ -257,18 +265,18 @@ export class Vehicle {
       // Raycast 1: harter Boden entlang des Radprofils
       let hard = -99;
       for (let e = -1; e <= 1; e++) {
-        const o = e * 0.55 * s.R, h = hardHeight(cx + hx * o, cz + hz * o) - (s.R - Math.sqrt(s.R * s.R - o * o));
+        const o = e * 0.55 * s.R, h = map.hardHeight(cx + hx * o, cz + hz * o) - (s.R - Math.sqrt(s.R * s.R - o * o));
         if (h > hard) hard = h;
       }
       // Raycast 2: Schlammoberfläche unter der Aufstandsfläche
       const L = s.contact[this.aired], hl = L / 2, hw = s.W / 2 * (1 + 0.08 * air);
-      const inMud = mud.inside(cx, cz), h0 = hardHeight(cx, cz);
+      const inMud = mud.inside(cx, cz), h0 = map.hardHeight(cx, cz);
       const thick = inMud ? mud.footprint(cx, cz, hx, hz, hl, hw) : 0;
       const g = Math.max(hard, h0 + thick);
       w.gf = w.gf === null ? g : w.gf + (g - w.gf) * Math.min(1, dt * 45);
 
       const e = 0.3;
-      let nx = hardHeight(cx - e, cz) - hardHeight(cx + e, cz), nz = hardHeight(cx, cz - e) - hardHeight(cx, cz + e), ny = 2 * e;
+      let nx = map.hardHeight(cx - e, cz) - map.hardHeight(cx + e, cz), nz = map.hardHeight(cx, cz - e) - map.hardHeight(cx, cz + e), ny = 2 * e;
       const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
 
       const raw = (p[1] + ay - w.gf - s.R / ny) / Math.max(0.3, uy);
@@ -299,7 +307,7 @@ export class Vehicle {
       const airG = 1 + lerp(0.2, 0.13, s.tread) * air;         // tread: 0 = Straße, 0,5 = All-Terrain, 1 = Mud-Terrain
       const muMud = s.muMud * airG * (1 - s.fade * smooth(0.4, 3.2, av)) * (1 - lerp(0.38, 0.12, s.tread) * w.clog);
       const muDry = s.muDirt * (1 - 0.18 * smooth(0.5, 5, av)) * (1 - 0.2 * w.clog);
-      const mu = lerp(muDry, muMud, mf);
+      const mu = lerp(grip ? muDry * grip[map.floor(cx, cz)] : muDry, muMud, mf);
 
       let Fx = 0, Fy = 0;
       if (Nf > 0) {
@@ -333,6 +341,7 @@ export class Vehicle {
       if (mf > 0.3) w.clog += dt * (0.03 + 0.16 * Math.min(av, 5)) * lerp(1, 0.4, s.tread);
       else w.clog -= dt * 0.09 * Math.min(roll, 5);
       if (roll > 2.2) w.clog -= dt * 0.55 * s.tread;                         // Stollen schleudern sich frei
+      if (w.wade > 0.08) w.clog -= dt * 0.25 * Math.min(1, w.wade * 4);      // Wasser spült das Profil aus
       w.clog = clamp(w.clog, 0, 1);
 
       // Raddrehung
@@ -356,7 +365,7 @@ export class Vehicle {
     let bellyN = 0, bellyPen = 0;
     for (const b of this.pts) {
       const rx = m[0] * b.x + m[1] * b.y + m[2] * b.z, ry = m[3] * b.x + m[4] * b.y + m[5] * b.z, rz = m[6] * b.x + m[7] * b.y + m[8] * b.z;
-      const X = p[0] + rx, Y = p[1] + ry, Z = p[2] + rz, th = mud.thickness(X, Z), h = hardHeight(X, Z);
+      const X = p[0] + rx, Y = p[1] + ry, Z = p[2] + rz, th = mud.thickness(X, Z), h = map.hardHeight(X, Z);
       const pm = h + th - Y; if (pm <= 0) { b.pen = 0; continue; }
       const vx = v[0] + W[1] * rz - W[2] * ry, vy = v[1] + W[2] * rx - W[0] * rz, vz = v[2] + W[0] * ry - W[1] * rx;
       const ph = h - Y, bump = (pm - b.pen) / dt * (ph > 0 ? 1 : 0.35); b.pen = pm;   // im Schlamm dämpft es
@@ -383,11 +392,11 @@ export class Vehicle {
           this.hit = Math.max(this.hit, -vn); this.rub = Math.max(this.rub, Math.abs(v[0] * b - v[2] * a) * Math.min(1, f / 3000)); }
       }
     }
-    const xl = edgeL(p[2]) + OFFROAD, xr = edgeR(p[2]) - OFFROAD;
-    const ox = p[0] < xr ? p[0] - xr : p[0] > xl ? p[0] - xl : 0, oz = p[2] < Z_MIN ? p[2] - Z_MIN : p[2] > Z_MAX ? p[2] - Z_MAX : 0;
+    map.border(p[0], p[2], this.out); const ox = this.out[0], oz = this.out[1];
     if (ox) this.F[0] -= ox * 9000 + v[0] * 2500;
     if (oz) this.F[2] -= oz * 9000 + v[2] * 2500;
 
+    if (map.water.length) wade(this, this.hull, s.size[0], s.mass, s.R, s.W);
     this.winch.step(this, dt);
     if (this.trailer.on) this.trailer.step(this, dt, brake);   // zuletzt: die Kupplung muss alle anderen Kräfte kennen
 

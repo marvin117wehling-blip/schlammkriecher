@@ -78,6 +78,20 @@ material.clearcoat *= wetK;
 export function patch(src, list) { for (const [from, to] of list) { if (!src.includes(from)) console.warn('Shader-Baustein fehlt:', from); src = src.replace(from, to); } return src; }
 
 const WATER_HEAD = 'uniform sampler2D tWet, nMud; varying vec2 vCell; varying vec2 vGround;\n';
+const RIVER_HEAD = `
+uniform sampler2D cloud; uniform float time; uniform vec4 wake; uniform vec2 drift; varying float vDepth; varying vec2 vGround;
+/* Neigung einer Welle in Richtung d (Länge = Wellenzahl) */
+vec2 wave(vec2 p, vec2 d, float speed, float a, float ph) { return d * a * cos(dot(p, d) + time * speed + ph); }
+`;
+const RIVER_COLOR = `
+if (vDepth < 0.004) discard;
+vec2 q = vGround - drift * time; float n0 = texture2D(cloud, q * 0.043).r, n1 = texture2D(cloud, q.yx * 0.11 + 0.37).r; float ph = n0 * 9.0, amp = 0.35 + 0.9 * n1;
+vec2 rip = (wave(q, vec2(1.3, 2.1), 1.5, 0.016, ph) + wave(q, vec2(-2.9, 1.7), 1.9, 0.011, ph * 1.7) + wave(q, vec2(4.7, 3.9), 2.6, 0.006, -ph) + wave(q, vec2(-5.3, 7.1), 3.3, 0.0035, ph * 2.3)) * amp;
+vec2 off = vGround - wake.xy; float r = length(off) + 1e-3, ring = wake.z * exp(-r * 0.42) * smoothstep(0.6, 1.8, r); rip += off / r * ring * 0.34 * cos(r * 5.2 - time * 7.0);
+float clear = exp(-vDepth * 3.6), foam = clamp(ring * 1.3 * smoothstep(0.55, 0.95, n1 + 0.25 * sin(r * 5.2 - time * 7.0)), 0.0, 0.5) + 0.16 * (1.0 - smoothstep(0.0, 0.05, vDepth)) * n1;
+diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(0.105, 0.095, 0.066), clear * 0.8), vec3(0.62, 0.65, 0.63), foam);
+diffuseColor.a = mix(0.94, 0.3, clear) * smoothstep(0.0, 0.035, vDepth) + foam * 0.3;
+`;
 /* glossy: setzt die Umgebungsspiegelung mit eigener Stärke, siehe sky.js */
 export function createGround(THREE, tex, glossy) {
   const maps = { tForest: { value: tex.forest.color }, nForest: { value: tex.forest.detail }, tTrack: { value: tex.track.color }, nTrack: { value: tex.track.detail }, tMud: { value: tex.mud.color }, nMud: { value: tex.mud.detail } };
@@ -109,5 +123,19 @@ export function createGround(THREE, tex, glossy) {
     m.customProgramCacheKey = () => 'wasser';
     return m;
   }
-  return { ground, water };
+  /* Fließendes Wasser mit Tiefenwirkung (Attribut depth): am Ufer klar, in der Mitte dunkel. Wellen sind gerechnet, dazu Ringe um das Auto.
+     Die niedrige Stufe nimmt stattdessen eine ruhige, einfarbige Fläche mit Deckung je Punkt, ohne Spiegelung und ohne Rechnung je Bild. */
+  const flow = { time: { value: 0 }, wake: { value: new THREE.Vector4(0, 0, 0, 0) }, drift: { value: new THREE.Vector2(0, 0) } };
+  function river(plain) {
+    if (plain) return new THREE.MeshLambertMaterial({ color: 0x4d5553, vertexColors: true, transparent: true, depthWrite: false });
+    const m = glossy(new THREE.MeshStandardMaterial({ color: 0x1b1f19, roughness: 0.07, metalness: 0, transparent: true, depthWrite: false }), 0.72);
+    m.onBeforeCompile = s => {
+      Object.assign(s.uniforms, flow, { cloud: { value: tex.cloud.detail } });
+      s.vertexShader = patch(s.vertexShader, [['#include <common>', '#include <common>\nattribute float depth; varying float vDepth; varying vec2 vGround;'], ['#include <begin_vertex>', '#include <begin_vertex>\nvDepth = depth; vGround = position.xz;']]);
+      s.fragmentShader = patch(s.fragmentShader, [['#include <common>', '#include <common>\n' + RIVER_HEAD], ['#include <map_fragment>', RIVER_COLOR], ['#include <normal_fragment_maps>', 'normal = normalize(normal + (viewMatrix * vec4(-rip.x, 0.0, -rip.y, 0.0)).xyz);']]);
+    };
+    m.customProgramCacheKey = () => 'fluss';
+    return m;
+  }
+  return { ground, water, river, flow };
 }

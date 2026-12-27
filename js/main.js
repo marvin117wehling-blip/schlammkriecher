@@ -1,8 +1,8 @@
 /* =====================================================================
-   Bootstrapping, Spielschleife, adaptive Qualität
+   Bootstrapping, Kartenwechsel, Spielschleife, adaptive Qualität
    ===================================================================== */
 import { MudField, refreshPatch } from './mudpatch.js';
-import { MUD_TILES, ANCHORS, Trip } from './track.js';
+import { map, useMap } from './maps.js';
 import { Vehicle } from './physics.js';
 import { Progress } from './progress.js';
 import { loadThree, createRenderer, createWorld } from './world.js';
@@ -15,7 +15,9 @@ const STEP = 1 / 240;
 /* Obergrenze der Pixel-Ratio je Qualitätsstufe (hoch, mittel, niedrig) */
 const MAX_DPR = [1.5, 1.1, 0.85];
 let dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR[0]);
-let renderer, world, mud, car, trip, save, sound, haptics;
+/* game: alles, was zur geladenen Karte gehört und beim Wechsel neu entsteht. ui.js liest daraus. */
+const game = { mud: null, world: null, trip: null };
+let renderer, world, mud, car, trip, save, sound, haptics, enter, busy = false;
 let lastT = 0, acc = 0, hudT = 0, sizeDirty = false;
 const focus = [0, 0, 0];                                     // Mitte des Schattenausschnitts
 
@@ -38,13 +40,13 @@ function watch(dt) {
 /* Mit Anhänger rückt der Ausschnitt nach hinten, sonst endet der Schatten in der niedrigen Stufe mitten auf der Ladung */
 function centre() { const t = car.trailer; if (!t.on) return car.p; for (let n = 0; n < 3; n++) focus[n] = car.p[n] * 0.55 + t.p[n] * 0.45; return focus; }
 function advance(dt) {
-  if (inGarage()) return;                                    // in der Garage steht die Fahrt still
+  if (inGarage() || busy) return;                                    // in der Garage steht die Fahrt still
   readInput(car); acc += dt; let n = 0;
   while (acc >= STEP && n < 16) { car.step(STEP); acc -= STEP; n++; }
   if (n === 16) acc = 0;
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
-  world.effects.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.sky.update(centre(), world.camera); world.forest.update(car.p); world.rope(car, dt); showGas(car.input.gas);
+  world.effects.step(car, dt); world.river.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.sky.update(centre(), world.camera); world.forest.update(car.p); world.rope(car, dt); showGas(car.input.gas);
   const hit = car.hit, rub = car.rub, bump = car.bump; car.hit = car.rub = car.bump = 0;   // Aufprall, Schleifen, Durchschlag seit dem letzten Bild
   sound.update(car, dt, hit, rub, bump); if (hit > 0.6) haptics.buzz('hit');
   if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save, haptics); }
@@ -52,7 +54,7 @@ function advance(dt) {
 const render = () => renderer.render(world.scene, world.camera);
 function frame(t) {
   requestAnimationFrame(frame);
-  if (inGarage() && !sizeDirty) { lastT = t; return; }
+  if (busy || inGarage() && !sizeDirty) { lastT = t; return; }
   if (sizeDirty) resize();
   const real = lastT ? (t - lastT) / 1000 : 1 / 60; lastT = t;
   if (real < 0.5) watch(real);
@@ -62,6 +64,32 @@ function frame(t) {
 
 const storage = () => { try { return window.localStorage; } catch (_) { return null; } };   // kann im privaten Modus gesperrt sein
 
+/* Baut Schlamm, Welt und Fahrtverlauf der Karte key. Die Texturen gelten für alle Karten und werden nur einmal gerechnet. */
+function build(key) {
+  const tex = world?.tex; useMap(key); if (world) { world.dispose(); world = null; }
+  mud = game.mud = new MudField(map.tiles); world = game.world = createWorld(mud, renderer, { anchors: map.anchors, tex }); trip = game.trip = new map.Trip();
+}
+/* Erstes Bild: Schlammflächen füllen und alle Shader auf einmal anstoßen. Sie übersetzen im Hintergrund, solange noch der Ladehinweis steht.
+   Meldet der Treiber nichts, geht es nach 6 s trotzdem weiter. */
+async function warm() {
+  resize(); snapCam(car); hud(car); acc = 0;
+  for (const p of mud.tiles) refreshPatch(mud, p);
+  moveCam(world.camera, car, 0); drawCar(world, car, 0); world.sky.update(centre(), world.camera); world.forest.update(car.p);
+  const t = performance.now();
+  if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([renderer.compileAsync(world.scene, world.camera).catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
+  else renderer.compile(world.scene, world.camera);
+  render(); world.boot.first = performance.now() - t; lastT = 0; slowT = 0;
+}
+/* Kartenwechsel ohne Neuladen der Seite. Solange steht der Ladehinweis darüber, und die Fahrt ruht. */
+async function loadMap(key = save.map) {
+  if (busy) return; busy = true; const t0 = performance.now(), msg = $('msg'); release(); car.winch.detach(); car.halt();
+  msg.textContent = 'Karte wird geladen …'; msg.hidden = false; await new Promise(r => setTimeout(r, 60));   // Hinweis erst zeichnen lassen
+  try {
+    build(key); car.enter(mud, world.obstacles, world.anchors); enter(); if (level) world.setLevel(level);
+    await warm(); world.boot.total = performance.now() - t0; msg.hidden = true;
+  } catch (e) { msg.textContent = 'Die Karte konnte nicht geladen werden. Bitte die Seite neu laden.'; throw e; } finally { busy = false; }
+}
+
 async function boot() {
   const t0 = performance.now(); let t1 = t0, fail = 'Three.js konnte nicht geladen werden. Bitte Internetverbindung prüfen und die Seite neu laden.';
   try {
@@ -69,13 +97,12 @@ async function boot() {
     fail = 'Dieser Browser stellt kein WebGL bereit. Bitte in Chrome oder Safari öffnen.';
     t1 = performance.now(); renderer = createRenderer($('view'));
     fail = 'Beim Start ist ein Fehler aufgetreten. Bitte die Seite neu laden.';
-    mud = new MudField(MUD_TILES);
-    world = createWorld(mud, renderer, { anchors: ANCHORS });
+    save = new Progress(storage()); build(save.map);
     $('view').addEventListener('webglcontextrestored', () => world.sky.rebake());
     if (navigator.deviceMemory <= 3) setLevel(1);            // schwache Android-Geräte beginnen gleich eine Stufe tiefer
     car = new Vehicle(mud, world.obstacles, world.anchors);
-    trip = new Trip(); save = new Progress(storage()); sound = new Sound(storage()); haptics = new Haptics(storage());
-    initUI({ car, mud, trip, models: world.models, trailer: world.trailer, save, sound, haptics }); sound.listen(window);
+    sound = new Sound(storage()); haptics = new Haptics(storage());
+    enter = initUI(game, { car, save, sound, haptics, onMap: loadMap }); sound.listen(window);
   } catch (e) { $('msg').textContent = fail; throw e; }
 
   const quiet = on => sound.pause('hidden', on);
@@ -83,18 +110,11 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { quiet(document.hidden); release(); car.winch.detach(); car.halt(); hud(car); lastT = 0; });
   // Nur vormerken: Größe direkt vor dem nächsten Bild ändern, sonst blitzt die Fläche leer auf
   new ResizeObserver(() => { sizeDirty = true; }).observe($('view'));
-  resize(); snapCam(car); hud(car);
-  for (const p of mud.tiles) refreshPatch(mud, p);
-  moveCam(world.camera, car, 0); drawCar(world, car, 0); world.sky.update(centre(), world.camera); world.forest.update(car.p);
-  // Alle Shader auf einmal anstoßen und im Hintergrund übersetzen lassen, solange noch der Ladehinweis steht. Meldet der Treiber nichts, geht es nach 6 s trotzdem weiter.
-  const t2 = performance.now();
-  if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([renderer.compileAsync(world.scene, world.camera).catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
-  else renderer.compile(world.scene, world.camera);
-  render();
-  Object.assign(world.boot, { first: performance.now() - t2, total: performance.now() - t0 });
+  await warm();
+  world.boot.total = performance.now() - t0;
   $('msg').hidden = true;
-  toast(save.notice || 'Folge dem Forstweg zur Hütte. Kein Zeitdruck.', 5000);
-  if (location.hash === '#test') window.__t = { car, mud, trip, save, sound, haptics, world, renderer, advance, touch, cam, render, setLevel };
+  toast(save.notice || map.intro, 5000);
+  if (location.hash === '#test') window.__t = { car, save, sound, haptics, renderer, advance, touch, cam, render, setLevel, loadMap, get mud() { return mud; }, get trip() { return trip; }, get world() { return world; }, get map() { return map; } };
   else requestAnimationFrame(frame);
 }
 boot();
