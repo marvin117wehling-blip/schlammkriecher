@@ -44,11 +44,11 @@ export class Winch {
   /* Trennt sofort und vollständig. Ein noch gehaltener Knopf zieht erst nach erneutem Drücken. */
   detach() {
     this.anchor = null; this.next = null; this.hidden = null; this.hiddenBy = null; this.blocked = null; this.bank = null; this.probe = 0; this.tried.fill(0);
-    this.tension = 0; this.load = 0; this.power = 0; this.len = 0; this.dist = 0;
+    this.tension = 0; this.load = 0; this.power = 0; this.len = 0; this.dist = 0; this.reel = 0;
     this.armed = false; this.used = false; this.lost = false; this.atEnd = false;
   }
   attach(car, a) {
-    this.tension = 0; this.load = 0; this.power = 0; this.blocked = null; this.bank = null; this.probe = 0;
+    this.tension = 0; this.load = 0; this.power = 0; this.reel = 0; this.blocked = null; this.bank = null; this.probe = 0;
     this.armed = !car.input.winch; this.used = false; this.lost = false; this.atEnd = false;
     this.anchor = a; this.tried[this.anchors.indexOf(a)] = 1;
     this.locate(car); this.dist = this.distTo(a); this.len = this.dist + 0.08;
@@ -101,7 +101,7 @@ export class Winch {
     this.power = clamp(this.power + (pulling ? dt / WINCH.rampUp : -dt / WINCH.rampDown), 0, 1);
 
     const max = spec.pull * car.spec.mass * G, limit = max * this.power;
-    let reel = 0;
+    const len0 = this.len; let reel = 0;
     if (pulling) {
       reel = this.len > d ? WINCH.takeUp : spec.speed * (1 - 0.75 * this.load);
       this.len -= reel * dt;
@@ -113,12 +113,16 @@ export class Winch {
     this.tension = stretch > 0 ? clamp(WINCH.k * stretch + WINCH.c * (reel - closing), 0, limit) : 0;
     this.len = Math.max(this.len, d - limit / WINCH.k);       // Rutschkupplung: über der Grenzlast läuft Seil ab
     this.load = this.tension / max;
+    this.reel = pulling ? Math.max(0, len0 - this.len) / dt : 0;   // wirklich aufgewickeltes Seil (m/s), nur für Ton
     if (this.load > 0.25) this.used = true;
     if (this.tension > 0) car.force(nx * this.tension, ny * this.tension, nz * this.tension, rx, ry, rz);
   }
 }
 
-/* ---------- Starrkörper + Raycast-Federung + Reifen ---------- */
+/* ---------- Starrkörper + Raycast-Federung + Reifen ----------
+   Nur für Ton, Partikel und Vibration, wirkt nicht auf die Fahrphysik zurück:
+   cmd = Gasstellung am Motor, revs = Drehzahl (0–1), effort = abgerufene Kraft (0–1),
+   hit = härtester Aufprall (m/s) und rub = stärkstes Schleifen (m/s) seit dem letzten Bild, main.js setzt beide zurück. */
 export class Vehicle {
   constructor(mud, obstacles, anchors) {
     this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []);
@@ -151,12 +155,13 @@ export class Vehicle {
     // Unterboden (15), Stoßfänger (4) und Dach (4)
     this.pts = [];
     const yb = -s.comH + s.clear, hw = s.track / 2 - s.W / 2 - 0.08;
-    for (let a = 0; a < 5; a++) for (let b = -1; b <= 1; b++) this.pts.push({ x: b * hw, y: yb, z: lerp(zr + 0.1, zf - 0.05, a / 4), belly: true });
+    for (let a = 0; a < 5; a++) for (let b = -1; b <= 1; b++) this.pts.push({ x: b * hw, y: yb, z: lerp(zr + 0.1, zf - 0.05, a / 4), belly: true, pen: 0 });
     for (const e of [-1, 1]) for (const b of [-1, 1]) {
-      this.pts.push({ x: b * (w / 2 - 0.1), y: yb + 0.12, z: e > 0 ? zf + s.R + 0.33 : zr - s.R - 0.25, belly: false });
-      this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false });
+      this.pts.push({ x: b * (w / 2 - 0.1), y: yb + 0.12, z: e > 0 ? zf + s.R + 0.33 : zr - s.R - 0.25, belly: false, pen: 0 });
+      this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false, pen: 0 });
     }
     this.steer = 0; this.rev = 0; this.revT = 0; this.belly = 0; this.bellyLoad = 0; this.stuckT = 0; this.state = 0; this.slip = 0; this.sink = 0; this.speed = 0;
+    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0;
   }
   /* Umbau an Ort und Stelle: Lage bleibt, nur die Höhe folgt dem neuen Fahrwerk. Das Auto steht danach still. */
   refit(key, fit) {
@@ -175,6 +180,7 @@ export class Vehicle {
     }
     this.p = [x, top + s.comH + 0.04, z]; this.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
     this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0;
+    this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; for (const b of this.pts) b.pen = 0;
     this.updateMatrix();
   }
   yaw() { return Math.atan2(this.m[2], this.m[8]); }
@@ -223,6 +229,8 @@ export class Vehicle {
       tq = s.torque * ratio * Math.pow(cmd, 0.6) * clamp((omT - omD) / (0.22 * omT + 0.4), 0, 1);
       tq = Math.min(tq, s.power * Math.pow(cmd, 0.6) / Math.max(1, Math.abs(omD)));
     }
+    this.cmd = cmd; this.revs = clamp(omD / omMax, 0, 1.2);
+    this.effort = cmd > 0.01 ? Math.pow(cmd, 0.6) * clamp((omT - omD) / (0.22 * omT + 0.4), 0, 1) : 0;
     const engBrake = clamp((omD - omT) * 9 * ratio, 0, 0.16 * s.torque * ratio);
     tq = (tq - engBrake) * dirDrive;
 
@@ -264,7 +272,7 @@ export class Vehicle {
       let Nf = 0;
       if (c > 0 && uy > 0.2) {
         Nf = w.k * c + w.c * rateC * (rateC > 0 ? 0.75 : 1.15);
-        const over = c - s.travel; if (over > 0) Nf += w.k * 6 * over;          // Anschlagpuffer
+        const over = c - s.travel; if (over > 0) { Nf += w.k * 6 * over; this.hit = Math.max(this.hit, rateC * 0.4); }   // Anschlagpuffer
         const other = ws[i ^ 1]; Nf += s.arb * (c - Math.max(0, other.comp));   // Stabilisator
         Nf = clamp(Nf, 0, s.mass * G * 2);
       }
@@ -341,13 +349,15 @@ export class Vehicle {
     for (const b of this.pts) {
       const rx = m[0] * b.x + m[1] * b.y + m[2] * b.z, ry = m[3] * b.x + m[4] * b.y + m[5] * b.z, rz = m[6] * b.x + m[7] * b.y + m[8] * b.z;
       const X = p[0] + rx, Y = p[1] + ry, Z = p[2] + rz, th = mud.thickness(X, Z), h = hardHeight(X, Z);
-      const pm = h + th - Y; if (pm <= 0) continue;
+      const pm = h + th - Y; if (pm <= 0) { b.pen = 0; continue; }
       const vx = v[0] + W[1] * rz - W[2] * ry, vy = v[1] + W[2] * rx - W[0] * rz, vz = v[2] + W[0] * ry - W[1] * rx;
-      const ph = h - Y;
+      const ph = h - Y, bump = (pm - b.pen) / dt * (ph > 0 ? 1 : 0.35); b.pen = pm;   // im Schlamm dämpft es
+      if (bump > this.hit) this.hit = bump;
       let Nn = th > 0.01 ? Math.max(0, TUNE.bellyMud * pm - 900 * vy) : 0, drag = Nn * 0.32 + 1500 * pm * (th > 0.01 ? 1 : 0);
       if (ph > 0) { const n = Math.max(0, 90000 * ph - 5000 * vy); Nn += n; drag += 0.5 * n; }
       const sp = Math.hypot(vx, vz), f = sp > 1e-5 ? -drag * Math.tanh(sp / 0.05) / sp : 0;
       this.force(vx * f, Nn, vz * f, rx, ry, rz);
+      if (ph > 0) this.rub = Math.max(this.rub, sp * Math.min(1, Nn / 3000));
       if (b.belly) { bellyN += Nn; bellyPen = Math.max(bellyPen, pm); }
       if (th > 0.02) {                                                        // Unterboden plättet den Mittelkamm
         const i = Math.round((X - MUD_X0) / CELL), j = Math.round((Z - MUD_Z0) / CELL);
@@ -361,7 +371,8 @@ export class Vehicle {
       if (Math.abs(o.x - p[0]) > 4 + o.r || Math.abs(o.z - p[2]) > 4 + o.r) continue;
       for (let e = -1; e <= 1; e++) {
         const l = e * s.size[1] * 0.3, X = p[0] + m[2] * l, Z = p[2] + m[8] * l, dx = X - o.x, dz = Z - o.z, dist = Math.hypot(dx, dz) || 1, pen = o.r + s.size[0] * 0.48 - dist;
-        if (pen > 0) { const a = dx / dist, b = dz / dist, vn = v[0] * a + v[2] * b, f = Math.max(0, 60000 * pen - 5000 * vn); this.force(a * f, 0, b * f, X - p[0], 0, Z - p[2]); }
+        if (pen > 0) { const a = dx / dist, b = dz / dist, vn = v[0] * a + v[2] * b, f = Math.max(0, 60000 * pen - 5000 * vn); this.force(a * f, 0, b * f, X - p[0], 0, Z - p[2]);
+          this.hit = Math.max(this.hit, -vn); this.rub = Math.max(this.rub, Math.abs(v[0] * b - v[2] * a) * Math.min(1, f / 3000)); }
       }
     }
     const xl = edgeL(p[2]) + OFFROAD, xr = edgeR(p[2]) - OFFROAD;
