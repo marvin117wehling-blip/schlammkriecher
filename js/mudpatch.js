@@ -3,7 +3,7 @@
    Einzige Quelle für Physik-Abfrage UND Mesh-Verformung.
    ===================================================================== */
 import { TUNE, clamp, lerp, smooth, rgb } from './config.js';
-import { baseHeight, pitDepth, hardHeight } from './track.js';
+import { groundHeight, mudDepth, hardHeight } from './track.js';
 
 /* Schicht 1 (harter Untergrund) ist analytisch und steht in track.js */
 export const CELL = 0.16, N = 64, TILE = N * CELL;
@@ -18,9 +18,9 @@ export class MudPatch {
     this.t0 = new Float32Array(N * N);     // unberührte Dicke
     this.t = new Float32Array(N * N);      // aktuelle Dicke – Quelle für Physik UND Mesh
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const x = this.x0 + i * CELL, z = this.z0 + j * CELL, d = pitDepth(x, z);
-      this.hard[j * N + i] = baseHeight(x, z) - d;
-      this.t0[j * N + i] = d < 0.004 ? 0 : Math.max(0, d - 0.025 * smooth(0, 0.1, d)) * (1 + 0.05 * Math.sin(x * 5.1) * Math.sin(z * 4.3));
+      const x = this.x0 + i * CELL, z = this.z0 + j * CELL;
+      this.hard[j * N + i] = groundHeight(x, z);
+      this.t0[j * N + i] = mudDepth(x, z);
     }
     // Rand zum festen Gelände: rim = 0 bleibt immer unverformt, damit dort nie eine Stufe entsteht
     this.rim = new Float32Array(N * N).fill(1); this.open = [false, false, false, false];
@@ -137,6 +137,10 @@ export class MudField {
       if (!p.dirty) continue;
       const gi = p.tx * N, gj = p.tz * N;
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) for (let n = 0; n < 2; n++) {
+        if (n ? j < N - 1 : i < N - 1) {                    // Nachbar in derselben Kachel: trockene und ruhige Zellen direkt überspringen
+          const k = j * N + i, q = n ? k + N : k + 1, ta = p.t[k], tc = p.t[q];
+          if (ta + tc < 0.01 || Math.abs(p.hard[k] + ta - p.hard[q] - tc) - TUNE.slump < 0.004) continue;
+        }
         const a = gi + i, b = gj + j, c = a + (n ? 0 : 1), d = b + (n ? 1 : 0);
         if (this.rim(a, b) === 0 || this.rim(c, d) === 0) continue;
         const ta = this.get(a, b), tc = this.get(c, d);

@@ -4,7 +4,7 @@
    ===================================================================== */
 import { CARS, WINCH, clamp, lerp, smooth, rgb } from './config.js';
 import { CELL, N, MUD_X0, MUD_Z0, EDGE } from './mudpatch.js';
-import { hardHeight, groundHeight, pathX, pathSlope, edgeL, edgeR, bypassX, at, ROOTS, SLABS, SCENERY, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
+import { hardHeight, groundHeight, pitDepth, hollow, twist, slabShape, pathX, pathSlope, edgeL, edgeR, bypassX, at, ROOTS, BANK_ROOTS, SLABS, SCENERY, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
    Browser ohne Import-Map). Muss fertig sein, bevor createWorld() läuft. */
@@ -117,20 +117,26 @@ const UV = 1 / 2.4;
 /* ---------- Gelände: Streifen quer zum Weg, einzeln ausblendbar.
    Unter den Schlammkacheln abgesenkt, dort zeichnet MudPatch. ---------- */
 const DRY = rgb(0x8f7a5a), DRY2 = rgb(0x75624a), GRASS = rgb(0x6f7040), FLOOR = rgb(0x5f5233);
+const CREST = rgb(0xb39a6e), BANK = rgb(0xa07c50), WET = rgb(0x46362a);       // Steilpassagen: heller Kamm, lehmige Böschung, feuchter Rillenboden
 function dryColor(x, z, out) {
   const n = clamp(0.5 + 0.28 * Math.sin(x * 0.55 + 1.7 * Math.sin(z * 0.23)) + 0.22 * Math.sin(z * 0.9 + x * 1.7), 0, 1), k0 = 1 / Math.sqrt(1 + pathSlope(z) ** 2);
   // Weg und Ausweichspur erdig, dazwischen Gras, am Rand Waldboden
   const by = z > 60 && z < 123 ? Math.abs(x - bypassX(z)) + 0.3 : 99, d = Math.min(Math.abs(x - pathX(z)) * k0, by) + 0.35 * Math.sin(x * 0.9 + z * 1.1);
   const g = smooth(1.5, 2.9, d), f = smooth(0, 5, Math.max(x - edgeL(z), edgeR(z) - x)) * 0.8, rut = 0.16 * (1 - smooth(0.25, 0.6, Math.abs(Math.min(d, 3) - 0.8)));
   for (let k = 0; k < 3; k++) out[k] = lerp(lerp(lerp(DRY[k], DRY2[k], n), GRASS[k] * (0.85 + 0.3 * n), g), FLOOR[k] * (0.85 + 0.3 * n), f) * (1 - rut);
+  const steep = hollow(z) + twist(z);
+  if (steep > 0) {                                           // Rillen, Kamm und Böschung deutlich voneinander absetzen
+    const off = Math.max(x - edgeL(z), edgeR(z) - x), wall = smooth(-0.1, 0.5, off) * (1 - smooth(1.8, 3.4, off)), cut = smooth(0.03, 0.2, pitDepth(x, z));
+    for (let k = 0; k < 3; k++) out[k] = lerp(lerp(lerp(out[k], CREST[k] * (0.82 + 0.3 * n), steep * 0.85 * (1 - smooth(0, 0.6, off))), BANK[k] * (0.8 + 0.35 * n), steep * wall), WET[k], cut);
+  }
   return out;
 }
 function addTerrain(scene, mud, grain) {
-  const S = CELL * EDGE, NX = 100, NZ = 32, Z0 = MUD_Z0 - 60 * S, mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grain }), c = [0, 0, 0];
+  const S = CELL * EDGE, NX = 100, NZ = 32, Z0 = MUD_Z0 - 60 * S, STRIPS = Math.ceil((GOAL.z + 50 - Z0) / (NZ * S)), mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grain }), c = [0, 0, 0];
   const idx = new Uint16Array(NX * NZ * 6); let q = 0;
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + NX + 1; idx.set([a, b, a + 1, a + 1, b, b + 1], q); q += 6; }
   const index = new THREE.BufferAttribute(idx, 1), V = (NX + 1) * (NZ + 1), e = CELL, n = 0.1;
-  for (let s = 0; s < 16; s++) {
+  for (let s = 0; s < STRIPS; s++) {
     const pos = new Float32Array(V * 3), nor = new Float32Array(V * 3), col = new Float32Array(V * 3), uv = new Float32Array(V * 2);
     const zs = Z0 + s * NZ * S, xs = MUD_X0 + Math.round((pathX(zs + NZ * S / 2) - NX * S / 2 - MUD_X0) / S) * S; let k = 0;
     for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++, k++) {
@@ -166,8 +172,9 @@ function addMud(scene, mud, grain) {
     }
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     p.mesh = new THREE.Mesh(g, mudMat); p.mesh.receiveShadow = true; scene.add(p.mesh);
-    // feste Hülle, damit entfernte Kacheln nicht gezeichnet werden (Höhen ändern sich nur um Dezimeter)
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(p.x0 + N * CELL / 2, groundHeight(p.x0 + N * CELL / 2, p.z0 + N * CELL / 2), p.z0 + N * CELL / 2), N * CELL * 0.72 + 1);
+    // feste Hülle, damit entfernte Kacheln nicht gezeichnet werden (Höhen ändern sich nur um Dezimeter). Am Hang zählt der Höhenunterschied mit.
+    let lo = 1e9, hi = -1e9; for (const h of p.hard) { if (h < lo) lo = h; if (h > hi) hi = h; }
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(p.x0 + N * CELL / 2, (lo + hi) / 2, p.z0 + N * CELL / 2), Math.hypot(N * CELL * 0.72, (hi - lo) / 2) + 0.8);
     p.H = new Float32Array((V + 2) * (V + 2));
   }
 }
@@ -203,15 +210,17 @@ function addScenery(scene) {
   // Wurzeln: Oberkante liegt genau auf dem Höcker der Physik, Enden tauchen in den Boden
   const rb = new Build(), ring = (x, r) => Array.from({ length: 7 }, (_, i) => { const a = i / 7 * Math.PI * 2; return [x, Math.sin(a) * r, Math.cos(a) * r + 0.05 * Math.sin(x * 9)]; });
   rb.loft([ring(-0.5, 0.5), ring(-0.3, 0.9), ring(-0.1, 1), ring(0.12, 0.92), ring(0.32, 1), ring(0.5, 0.5)], 0x6f5238);
-  instance(scene, rb.geo(), mat, ROOTS, (o, m) => {
+  instance(scene, rb.geo(), mat, [...ROOTS, ...BANK_ROOTS], (o, m) => {
     const l = o.len / 2, ax = o.x - o.c * l, az = o.z - o.s * l, bx = o.x + o.c * l, bz = o.z + o.s * l, ya = groundHeight(ax, az), yb = groundHeight(bx, bz);
     T.set(bx - ax, yb - ya, bz - az); const len = T.length(); Q.setFromUnitVectors(P.set(1, 0, 0), T.normalize());
     m.compose(P.set(o.x, groundHeight(o.x, o.z) + o.h - 0.13, o.z), Q, S.set(len, 0.13, 0.17));
   }, true);
-  // Überfahrbare Steine: gleiche Kuppel wie bumpHeight()
-  const sb = new Build(), dome = t => Array.from({ length: 9 }, (_, i) => { const a = i / 9 * Math.PI * 2; return [Math.cos(a) * t, 1 - smooth(0.15, 1, t) - (t > 0.95 ? 0.25 : 0), Math.sin(a) * t]; });
-  sb.loft([dome(1), dome(0.8), dome(0.55), dome(0.3), dome(0.12)], 0x9a9282);
-  instance(scene, sb.geo(), mat, SLABS, (o, m) => m.compose(P.set(o.x, groundHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.x * 3), S.set(o.r, o.h, o.r)), true);
+  // Überfahrbare Steine und Felsplatten: gleiche Form wie bumpHeight()
+  for (const flat of [false, true]) {
+    const sb = new Build(), dome = t => Array.from({ length: 9 }, (_, i) => { const a = i / 9 * Math.PI * 2; return [Math.cos(a) * t, slabShape(t, flat) - (t > 0.95 ? 0.25 : 0), Math.sin(a) * t]; });
+    sb.loft([dome(1), dome(0.8), dome(0.55), dome(0.3), dome(0.12)], flat ? 0xa39b8b : 0x9a9282);
+    instance(scene, sb.geo(), mat, SLABS.filter(o => o.flat === flat), (o, m) => m.compose(P.set(o.x, groundHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.x * 3), S.set(o.r, o.h, o.r)), true);
+  }
   addLandmarks(scene, mat);
 }
 
