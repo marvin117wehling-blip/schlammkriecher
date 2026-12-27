@@ -5,7 +5,7 @@
 import { CARS, WINCH, clamp, lerp, smooth, rgb } from './config.js';
 import { CELL, N, MUD_X0, MUD_Z0, EDGE } from './mudpatch.js';
 import { createEffects, tailpipe } from './effects.js';
-import { hardHeight, groundHeight, pitDepth, hollow, twist, slabShape, pathX, pathSlope, edgeL, edgeR, bypassX, at, ROOTS, BANK_ROOTS, SLABS, SCENERY, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
+import { hardHeight, groundHeight, pitDepth, hollow, twist, slabShape, pathX, pathSlope, edgeL, edgeR, trailDist, at, ROOTS, BANK_ROOTS, SLABS, SCENERY, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
    Browser ohne Import-Map). Muss fertig sein, bevor createWorld() läuft. */
@@ -120,9 +120,9 @@ const UV = 1 / 2.4;
 const DRY = rgb(0x8f7a5a), DRY2 = rgb(0x75624a), GRASS = rgb(0x6f7040), FLOOR = rgb(0x5f5233);
 const CREST = rgb(0xb39a6e), BANK = rgb(0xa07c50), WET = rgb(0x46362a);       // Steilpassagen: heller Kamm, lehmige Böschung, feuchter Rillenboden
 function dryColor(x, z, out) {
-  const n = clamp(0.5 + 0.28 * Math.sin(x * 0.55 + 1.7 * Math.sin(z * 0.23)) + 0.22 * Math.sin(z * 0.9 + x * 1.7), 0, 1), k0 = 1 / Math.sqrt(1 + pathSlope(z) ** 2);
+  const n = clamp(0.5 + 0.28 * Math.sin(x * 0.55 + 1.7 * Math.sin(z * 0.23)) + 0.22 * Math.sin(z * 0.9 + x * 1.7), 0, 1);
   // Weg und Ausweichspur erdig, dazwischen Gras, am Rand Waldboden
-  const by = z > 60 && z < 123 ? Math.abs(x - bypassX(z)) + 0.3 : 99, d = Math.min(Math.abs(x - pathX(z)) * k0, by) + 0.35 * Math.sin(x * 0.9 + z * 1.1);
+  const d = trailDist(x, z) + 0.35 * Math.sin(x * 0.9 + z * 1.1);
   const g = smooth(1.5, 2.9, d), f = smooth(0, 5, Math.max(x - edgeL(z), edgeR(z) - x)) * 0.8, rut = 0.16 * (1 - smooth(0.25, 0.6, Math.abs(Math.min(d, 3) - 0.8)));
   for (let k = 0; k < 3; k++) out[k] = lerp(lerp(lerp(DRY[k], DRY2[k], n), GRASS[k] * (0.85 + 0.3 * n), g), FLOOR[k] * (0.85 + 0.3 * n), f) * (1 - rut);
   const steep = hollow(z) + twist(z);

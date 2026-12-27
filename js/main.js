@@ -38,8 +38,8 @@ function advance(dt) {
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
   world.effects.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
-  const hit = car.hit, rub = car.rub; car.hit = car.rub = 0;  // Aufprall und Schleifen seit dem letzten Bild
-  sound.update(car, dt, hit, rub); if (hit > 0.6) haptics.buzz('hit');
+  const hit = car.hit, rub = car.rub, bump = car.bump; car.hit = car.rub = car.bump = 0;   // Aufprall, Schleifen, Durchschlag seit dem letzten Bild
+  sound.update(car, dt, hit, rub, bump); if (hit > 0.6) haptics.buzz('hit');
   if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save, haptics); }
 }
 const render = () => renderer.render(world.scene, world.camera);

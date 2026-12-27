@@ -15,10 +15,11 @@ const BAD_STORE = { getItem() { throw new Error('gesperrt'); }, setItem() { thro
 console.warn = () => {};
 
 /* ---------- Nachbau der Web Audio API: zählt Knoten, prüft Werte ---------- */
-let nodes = 0, badValue = 0, contexts = 0;
+let nodes = 0, sources = 0, badValue = 0, contexts = 0;
 class Param {
   constructor(v = 0) { this.value = v; this.goal = v; }
   setTargetAtTime(v, t, tau) { if (![v, t, tau].every(Number.isFinite) || tau <= 0) badValue++; this.goal = v; return this; }
+  setValueAtTime(v, t) { if (![v, t].every(Number.isFinite)) badValue++; this.value = this.goal = v; return this; }
   cancelScheduledValues() { return this; }
 }
 const node = extra => { nodes++; return { connect() {}, disconnect() {}, gain: new Param(1), frequency: new Param(350), Q: new Param(1), ...extra }; };
@@ -29,7 +30,7 @@ class FakeAudio {
   createGain() { return node(); } createBiquadFilter() { return node(); } createWaveShaper() { return node(); }
   createDynamicsCompressor() { return node({ threshold: new Param(), ratio: new Param(), attack: new Param(), release: new Param() }); }
   createOscillator() { return node({ start() {} }); }
-  createBufferSource() { return node({ playbackRate: new Param(1), start() {} }); }
+  createBufferSource() { sources++; return node({ playbackRate: new Param(1), start() {} }); }
   createBuffer(c, n, rate) { const d = new Float32Array(n); return { duration: n / rate, getChannelData: () => d }; }
 }
 FakeAudio.blocked = false;
