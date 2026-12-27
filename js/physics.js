@@ -1,9 +1,10 @@
 /* =====================================================================
    Fahrphysik – komplett ohne Three.js: Federung, Radlast, Schlupf,
-   Sperre, Low-Range, Bodenfreiheit, Seilwinde.
+   Sperre, Low-Range, Bodenfreiheit, Seilwinde. Der Anhänger steht in trailer.js.
    ===================================================================== */
 import { TUNE, WINCH, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
+import { Trailer } from './trailer.js';
 import { hardHeight, groundHeight, edgeL, edgeR, Z_MIN, Z_MAX, OFFROAD, START } from './track.js';
 
 /* Erstes Hindernis (stehender Zylinder { x, z, r, top }), das die Strecke P0 → P1 schneidet, sonst null.
@@ -126,7 +127,7 @@ export class Winch {
    bump = davon nur der Durchschlag der Federung. main.js setzt alle drei zurück. */
 export class Vehicle {
   constructor(mud, obstacles, anchors) {
-    this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []);
+    this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []); this.trailer = new Trailer();
     this.p = [0, 1, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.m = new Float64Array(9);
     this.input = { gas: 0, brake: 0, steer: 0, winch: 0 };
@@ -171,7 +172,12 @@ export class Vehicle {
     const up = this.spec.comH - h; this.p[0] += m[1] * up; this.p[1] += m[4] * up; this.p[2] += m[7] * up;
     this.v.fill(0); this.w.fill(0);
     if (same && this.spec.tread === tread) for (let n = 0; n < 4; n++) this.wheels[n].clog = old[n].clog;
+    if (this.trailer.on) this.trailer.align(this, this.trailer.yaw());
   }
+  /* Ladung aus CARGO ankuppeln (gerade hinter dem Auto), 'none' kuppelt ab */
+  hitch(key) { this.trailer.load(key); if (this.trailer.on) this.trailer.align(this, this.yaw()); }
+  /* App-Wechsel mit Anhänger: das Gespann steht still, Lage und Knickwinkel bleiben */
+  halt() { if (!this.trailer.on) return; this.v.fill(0); this.w.fill(0); for (const w of this.wheels) w.om = w.dx = w.dy = 0; this.trailer.rest(); }
   surface(x, z) { return hardHeight(x, z) + this.mud.thickness(x, z); }
   place(x, z, yaw) {
     const s = this.spec; let top = -9; this.winch.detach();
@@ -183,6 +189,7 @@ export class Vehicle {
     this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0;
     this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0; for (const b of this.pts) b.pen = 0;
     this.updateMatrix();
+    if (this.trailer.on) this.trailer.align(this, yaw);
   }
   yaw() { return Math.atan2(this.m[2], this.m[8]); }
   updateMatrix() {
@@ -382,6 +389,7 @@ export class Vehicle {
     if (oz) this.F[2] -= oz * 9000 + v[2] * 2500;
 
     this.winch.step(this, dt);
+    if (this.trailer.on) this.trailer.step(this, dt, brake);   // zuletzt: die Kupplung muss alle anderen Kräfte kennen
 
     /* --- Integration (halb-implizit) --- */
     const im = dt / s.mass, F = this.F, T = this.T, I = this.I;
