@@ -371,29 +371,35 @@ function makeCar(scene, key) {
   body.castShadow = gl.castShadow = true; grp.add(body, gl); scene.add(grp);
 
   // Rad: Reifen + Felge + Stollen
-  const t = new Build(), rim = new Build(), W = s.W, R = s.R;
-  t.disc('x', 0, 0, 0, R - 0.012, R - 0.012, W * 0.8, 20, 0x2b2a27); t.disc('x', 0, 0, 0, R * 0.9, R * 0.9, W, 20, 0x242320);
-  const lugs = s.tread ? 18 : 30, lh = s.tread ? 0.035 : 0.014;
-  for (let i = 0; i < lugs; i++) for (const e of s.tread ? [-1, 1] : [0]) {
-    const a = (i + (e > 0 ? 0.5 : 0)) / lugs * Math.PI * 2, l = (s.tread ? 0.07 : 0.03) / 2, w0 = s.tread ? W * 0.25 : W * 0.38, x = e * W * 0.27, c = Math.cos(a), n = Math.sin(a), r0 = R - 0.03, r1 = R - 0.02 + lh * 0.6;
-    const P = (px, r, d) => [px, c * r - n * d, n * r + c * d];
-    t.loft([r0, r1].map(r => [P(x - w0, r, -l), P(x + w0, r, -l), P(x + w0, r, l), P(x - w0, r, l)]), s.tread ? 0x35332e : 0x33322e);
-  }
+  const rim = new Build(), W = s.W, R = s.R;
   rim.disc('x', 0, 0, 0, R * 0.6, R * 0.6, W + 0.008, 14, key === 'starter' ? 0xb4b6b4 : 0xc9c4b2);
   for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; for (const e of [-1, 1]) rim.disc('x', e * (W / 2 + 0.003), Math.cos(a) * R * 0.36, Math.sin(a) * R * 0.36, R * 0.13, R * 0.13, 0.014, 6, 0x34332f); }
   for (const e of [-1, 1]) rim.disc('x', e * (W / 2 + 0.01), 0, 0, R * 0.14, R * 0.14, 0.03, 8, 0x6d6d68);
-  const tg = t.geo(), rg = rim.geo(), wheels = [];
+  const tyres = new Map(), rg = rim.geo(), wheels = [];
   for (let i = 0; i < 4; i++) {
     const g = new THREE.Group(), spin = new THREE.Group(), tm = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const a = new THREE.Mesh(tg, tm), r = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ vertexColors: true }));
-    a.castShadow = true; spin.add(a, r); g.add(spin); g.rotation.order = 'YXZ'; grp.add(g); wheels.push({ g, spin, tm, rm: r.material });
+    const a = new THREE.Mesh(undefined, tm), r = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    a.castShadow = true; spin.add(a, r); g.add(spin); g.rotation.order = 'YXZ'; grp.add(g); wheels.push({ g, spin, tyre: a, tm, rm: r.material });
   }
+  /* Reifenprofil passend zur eingebauten Stufe (0 Straße, 0,5 All-Terrain, 1 Mud-Terrain) */
+  const setTyre = tread => { if (!tyres.has(tread)) tyres.set(tread, tyreGeo(W, R, tread)); for (const w of wheels) w.tyre.geometry = tyres.get(tread); };
+  setTyre(s.tread);
   // Achsrohre: zeigen die Verschränkung
   const axles = [0, 1].map(i => {
-    const d = new Build().disc('x', 0, 0, 0, 0.045, 0.045, s.track - s.W, 8, 0x3b3a36); if (s.tread) d.box(i ? 0 : 0.2, 0, 0, 0.26, 0.24, 0.24, 0x3b3a36);
+    const d = new Build().disc('x', 0, 0, 0, 0.045, 0.045, s.track - s.W, 8, 0x3b3a36); if (key === 'fourby') d.box(i ? 0 : 0.2, 0, 0, 0.26, 0.24, 0.24, 0x3b3a36);
     const a = new THREE.Mesh(d.geo(), mat); grp.add(a); return a;
   });
-  return { grp, wheels, axles, dirt: [0, 0, 0, 0] };
+  return { grp, wheels, axles, setTyre, dirt: [0, 0, 0, 0] };
+}
+function tyreGeo(W, R, tread) {
+  const t = new Build(), rough = tread > 0, lugs = tread === 1 ? 18 : rough ? 24 : 30, lh = tread === 1 ? 0.035 : rough ? 0.022 : 0.014;
+  t.disc('x', 0, 0, 0, R - 0.012, R - 0.012, W * 0.8, 20, 0x2b2a27); t.disc('x', 0, 0, 0, R * 0.9, R * 0.9, W, 20, 0x242320);
+  for (let i = 0; i < lugs; i++) for (const e of rough ? [-1, 1] : [0]) {
+    const a = (i + (e > 0 ? 0.5 : 0)) / lugs * Math.PI * 2, l = (tread === 1 ? 0.07 : rough ? 0.045 : 0.03) / 2, w0 = rough ? W * 0.25 : W * 0.38, x = e * W * 0.27, c = Math.cos(a), n = Math.sin(a), r0 = R - 0.03, r1 = R - 0.02 + lh * 0.6;
+    const P = (px, r, d) => [px, c * r - n * d, n * r + c * d];
+    t.loft([r0, r1].map(r => [P(x - w0, r, -l), P(x + w0, r, -l), P(x + w0, r, l), P(x - w0, r, l)]), rough ? 0x35332e : 0x33322e);
+  }
+  return t.geo();
 }
 
 /* ---------- Schlammspritzer ---------- */
