@@ -2,7 +2,7 @@
    Prüft Kachelübergänge, freie Wege, Fahrbarkeit, Steilpassagen, Winde, Seil-Hindernisse und Kamera. */
 import { MudField, CELL, N } from '../js/mudpatch.js';
 import { Vehicle, blocker, groundBlock } from '../js/physics.js';
-import { WINCH } from '../js/config.js';
+import { WINCH, SHARED } from '../js/config.js';
 import { createAnchors, anchorObstacles } from '../js/world.js';
 import * as T from '../js/track.js';
 import { spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { availableParallelism } from 'node:os';
 
 // Ohne Argument laufen alle Abschnitte verteilt auf die Prozessorkerne, mit Argument (z. B. "seil") nur einer
-const PARTS = ['kacheln', 'wege', 'fahrt1', 'fahrt2', 'fahrt3', 'fahrt4', 'senke', 'steil1', 'steil2', 'steil3', 'steil4', 'steil5', 'steil6', 'winde1', 'winde2', 'seil', 'kamera', 'checkpoints'], part = process.argv[2];
+const PARTS = ['kacheln', 'wege', 'fahrt1', 'fahrt2', 'fahrt3', 'fahrt4', 'senke', 'steil1', 'steil2', 'steil3', 'steil4', 'steil5', 'steil6', 'winde1', 'winde2', 'start1', 'start2', 'start3', 'serie1', 'serie2', 'seil', 'kamera', 'checkpoints'], part = process.argv[2];
 if (!part) {
   const queue = [...PARTS]; let bad = 0;
   const work = async () => {
@@ -27,9 +27,10 @@ const STEP = 1 / 240;
 let failed = 0;
 const check = (ok, name, info = '') => { if (!ok) failed++; console.log(`${ok ? '  ok  ' : 'FEHLER'} ${name}${info ? '  – ' + info : ''}`); };
 const anchors = createAnchors(T.ANCHORS), obstacles = [...T.trackObstacles(), ...anchorObstacles(anchors)];
-function setup(key, x, z, yaw = 0, over = {}) {
+/* fit = Ausbaustufen aus der Garage, ohne Angabe gelten genau CARS und WINCH */
+function setup(key, x, z, yaw = 0, over = {}, fit) {
   const mud = new MudField(T.MUD_TILES), car = new Vehicle(mud, obstacles, anchors);
-  car.setCar(key); if (key === 'fourby') { car.drive = 2; car.low = true; } Object.assign(car, over);
+  car.setCar(key, fit); if (key === 'fourby' && !fit) { car.drive = 2; car.low = true; } Object.assign(car, over);
   car.place(x, z, yaw); return { mud, car };
 }
 function step({ mud, car }, n) { car.step(STEP); if (n % 4 === 0) { mud.relax(STEP * 4); for (const p of mud.tiles) p.dirty = false; } }   // dirty löscht im Spiel refreshPatch()
@@ -51,7 +52,7 @@ const info = r => `z=${r.z} nach ${r.t} s, größte Neigung ${r.tilt}°`;
 const way = z => z > 60 && z < 123 ? T.bypassX(z) : T.pathX(z);          // Hauptlinie, an der Senke vorbei
 const crest = z => z > 230 ? T.at(z, T.crestU(z)) : way(z);               // dazu Mittelsteg und Kammlinie
 const D = [237, 278], E = [308, 338.5];                                  // Hohlweg und Steilstück von Checkpoint zu Checkpoint
-const at = (key, z, line = T.pathX, over) => setup(key, line(z), z, T.pathYaw(z), over);
+const at = (key, z, line = T.pathX, over, fit) => setup(key, line(z), z, T.pathYaw(z), over, fit);
 
 if (part === 'kacheln') {
   console.log('Kachelübergänge');
@@ -157,6 +158,18 @@ for (const [id, name, [a, b]] of [['winde1', 'Hohlweg', D], ['winde2', 'Steilst�
   for (let z = a + 6; z < b - 5; z += 0.5) for (const line of [T.pathX, crest]) { car.place(line(z), z, T.pathYaw(z)); car.winch.scan(car); if (!car.winch.next || car.winch.next.z < z + 2) bare.push(z); }
   check(!bare.length, `${name}: überall ist ein freier Anker voraus erreichbar`, bare.join(' '));
 }
+
+/* Neues Spiel: Serien-Starter mit Start-Winde. Er darf sich nirgends endgültig festfahren. */
+const NEW = { tyre: 0, lift: 0, drive: 0, low: 0, air: 0, winch: 0 };
+for (const [id, name, a, b, pads] of [['start1', 'Senke', 84, 110, [90, 107]], ['start2', 'Hohlweg', ...D, [D[0] + 6, D[1] - 5]], ['start3', 'Steilstück', ...E, [E[0] + 6, E[1] - 5]]]) if (part === id) {
+  const sim = at('starter', a, T.pathX, {}, NEW), { car } = sim; r = drive(sim, T.pathX, b, { hold: 0.5, max: 40 });
+  const w = winchOut(sim, id === 'start1' ? () => 0 : T.pathX, b, 240); check(!r.ok && w.ok, `Neues Spiel, ${name}: ${SHARED.winch[0].name} holt den Serien-Starter heraus`, w.info);
+  const bare = [];
+  for (let z = pads[0]; z < pads[1]; z += 0.5) for (const x of id === 'start1' ? [-1.5, 0, 1.5] : [T.pathX(z), crest(z)]) { car.place(x, z, T.pathYaw(z)); car.winch.scan(car); if (!car.winch.next || car.winch.next.z < z + 1.5) bare.push(z); }
+  check(!bare.length, `Neues Spiel, ${name}: überall ist mit der ${SHARED.winch[0].name} ein Anker voraus erreichbar`, bare.join(' '));
+}
+if (part === 'serie1') { r = drive(setup('starter', 0, 0, 0, {}, NEW), crest, T.GOAL.z, { v: z => z > 306 && z < 334 ? 5 : 2.2, gas: 1 }); check(r.ok && !r.hit, 'Neues Spiel: Serien-Starter schafft Start → Ziel über die Ausweichlinien', info(r)); }
+if (part === 'serie2') { r = drive(setup('fourby', 0, 0, 0, { drive: 1, low: true }, NEW), crest, T.GOAL.z); check(r.ok && !r.hit, '4x4 ab Werk schafft mit Low Start → Ziel über die Ausweichlinien', info(r)); }
 
 if (part === 'kamera') {
   globalThis.innerWidth = 844; globalThis.innerHeight = 390;

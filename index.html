@@ -23,7 +23,7 @@
 </div>
 
 <div id="tools">
-  <button class="sw" id="bCar"><small>Fahrzeug</small><b>Starter</b></button>
+  <button class="sw" id="bGarage"><small>Garage</small><b>0 Cr</b></button>
   <button class="sw" id="bDrive"><small>Antrieb</small><b>Front</b></button>
   <button class="sw" id="bLow"><small>Getriebe</small><b>Normal</b></button>
   <button class="sw" id="bTyre"><small>Reifen</small><b>2,2 bar</b></button>
@@ -45,11 +45,15 @@
     <div class="fill" id="gasF"></div><div class="ticks"></div><div class="cap">Gas</div><div class="grip" id="gasG">0</div>
   </div>
 </div>
-<div id="toast" role="status"></div>
 <div id="arrive" role="status" hidden>
-  <p><b>An der Forsthütte angekommen.</b>Motor aus, kurz durchatmen.</p>
-  <button id="goOn">Weiterfahren</button><button id="again">Neustart</button>
+  <p><b>An der Forsthütte angekommen.</b><span id="earned"></span></p>
+  <button id="goOn">Weiterfahren</button><button id="toGarage">Garage</button><button id="again">Neustart</button>
 </div>
+<div id="garage" role="dialog" aria-modal="true" aria-label="Garage" hidden>
+  <header><h1>Garage</h1><span id="gTag">Sandbox</span><b id="gCredits"></b><button id="gClose">Weiterfahren</button></header>
+  <main id="gBody"></main>
+</div>
+<div id="toast" role="status"></div>
 <div id="turn"><div>Für dieses Spiel bitte das Handy quer halten.</div><button id="turnOk">Trotzdem hochkant spielen</button></div>
 <div id="msg">Gelände wird geladen …</div>
 <script>

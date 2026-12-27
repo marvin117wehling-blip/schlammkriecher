@@ -1,8 +1,9 @@
 /* =====================================================================
-   Touch-Steuerung, Kamera, HUD, Reset
+   Touch-Steuerung, Kamera, HUD, Reset, Garage
    ===================================================================== */
-import { clamp } from './config.js';
-import { hardHeight } from './track.js';
+import { SHOP, CAR_PARTS, SHARED_PARTS, PART_NAMES, PAY, buildSpec, clamp } from './config.js';
+import { hardHeight, CHECKPOINTS } from './track.js';
+import { stages } from './progress.js';
 import { blocker } from './physics.js';
 
 export const $ = id => document.getElementById(id);
@@ -26,6 +27,7 @@ function tap(el, fn) {
   el.addEventListener('pointerup', e => { if (e.pointerId !== id) return; id = null; const r = el.getBoundingClientRect(); if (e.clientX > r.left - 12 && e.clientX < r.right + 12 && e.clientY > r.top - 12 && e.clientY < r.bottom + 12) fn(); });
   el.addEventListener('pointercancel', () => { id = null; });
   el.addEventListener('click', e => { if (e.detail === 0) fn(); });          // Tastatur
+  releasers.push(() => { id = null; });
 }
 function hold(el, on) {
   const ids = new Set(), upd = () => { on(ids.size ? 1 : 0); el.classList.toggle('down', ids.size > 0); };
@@ -137,7 +139,7 @@ export function hud(car) {
   $('slipV').textContent = Math.round(car.slip * 100) + ' %'; $('slipB').style.transform = `scaleX(${car.slip})`; $('slipB').style.background = car.slip > 0.6 ? 'var(--bad)' : 'var(--amber)';
   winchHud(car);
   const clog = Math.max(...car.wheels.map(w => w.clog));
-  $('note').textContent = car.winch.blocked ? 'Seil blockiert: ' + car.winch.blocked.kind : car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && !car.spec.tread ? 'Reifenprofil zugeschmiert' : '';
+  $('note').textContent = car.winch.blocked ? 'Seil blockiert: ' + car.winch.blocked.kind : car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && car.spec.tread < 1 ? 'Reifenprofil zugeschmiert' : '';
 }
 
 let wasBlocked = false;
@@ -154,17 +156,114 @@ function winchHud(car) {
   $('pullB').style.transform = `scaleX(${w.load})`;
 }
 
-/* ---------- Fortschritt: Checkpoints und ruhige Ankunft ---------- */
-export function progress(trip, car) {
+/* ---------- Fortschritt: Checkpoints, Verdienst und ruhige Ankunft ---------- */
+const cr = n => n.toLocaleString('de-DE') + ' Cr';
+export function checkTrip(trip, car, save) {
   const e = trip.update(car.p[0], car.p[2]); if (!e) return;
-  if (e === 'goal') $('arrive').hidden = false; else toast('Checkpoint ' + e.name + '. ' + e.tip, 5000);
+  const got = save.reach(trip.cp + 1, e === 'goal'); showCredits(save);
+  if (e === 'goal') {
+    $('earned').textContent = save.sandbox ? 'Sandbox: ohne Verdienst.' : `+${cr(save.earned)} auf dieser Fahrt, davon ${cr(PAY.goal)} Zielprämie. Kontostand ${cr(save.credits)}.`;
+    $('arrive').hidden = false;
+  } else toast(`Checkpoint ${e.name}${got ? ' · +' + cr(got) : ''}. ${e.tip}`, 5000);
+}
+const showCredits = save => { $('bGarage').querySelector('b').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); };
+
+/* ---------- Garage: ruhige Vollbild-Ansicht, die Fahrt steht solange still ----------
+   onCar() baut die gewählten Teile ins Auto ein, onRestart() beginnt eine neue Fahrt am Start. */
+const garage = { open: false, at: 0, view: 'parts' };
+export const inGarage = () => garage.open;
+function initGarage(car, save, onCar, onRestart) {
+  const body = $('gBody');
+  const btn = (act, text, small = '', cls = '', off = false) => `<button data-a="${act}" class="${cls}" aria-disabled="${off}">${text}${small ? `<small>${small}</small>` : ''}</button>`;
+  const price = n => save.credits >= n ? 'buy' : 'buy poor';
+  function partCard(part) {
+    const list = stages(save.car, part), own = save.owned(part), fit = save.fitted(part);
+    return `<section class="card"><h2>${PART_NAMES[part]}</h2>${list.map((s, n) => `<div class="stage${n === fit ? ' in' : ''}"><p><b>${s.name}</b>${s.info}</p>${
+      n === fit ? btn(`in ${part} ${n}`, 'Eingebaut', '', 'in', true) : n <= own ? btn(`fit ${part} ${n}`, 'Einbauen')
+        : n === own + 1 ? btn(`buy ${part} ${n}`, 'Kaufen', cr(s.price), price(s.price)) : btn(`wait ${part} ${n}`, cr(s.price), 'nach ' + list[n - 1].name, 'wait', true)}</div>`).join('')}</section>`;
+  }
+  function carCard(key) {
+    const slot = save.now.cars[key], c = SHOP[key], cur = key === save.car, fit = { ...(slot ? slot.fit : { tyre: 0, lift: 0, drive: 0, low: 0 }), ...save.now.shared.fit }, s = buildSpec(key, fit);
+    return `<section class="card car${cur ? ' in' : ''}"><div class="stage"><p><b>${s.label}</b>${c.info}<br>${Math.round(s.clear * 100)} cm Bodenfreiheit, ${stages(key, 'tyre')[fit.tyre].name}</p>${
+      cur ? btn('in car ' + key, 'Aktuell', '', 'in', true) : slot ? btn('use car ' + key, 'Einsteigen') : btn('buycar car ' + key, 'Kaufen', cr(c.price), price(c.price))}</div></section>`;
+  }
+  const VIEWS = {
+    parts: () => `<h3>Fahrzeuge</h3><div class="grid">${Object.keys(SHOP).map(carCard).join('')}</div>
+      <h3>Teile für: ${car.spec.label}</h3><div class="grid">${CAR_PARTS.map(partCard).join('')}</div>
+      <h3>Für alle Fahrzeuge</h3><div class="grid">${SHARED_PARTS.map(partCard).join('')}</div>
+      <h3>Fortschritt</h3><p class="text">Ankünfte an der Hütte: ${save.data.goals}. Weitester Checkpoint: ${save.data.best ? `${CHECKPOINTS[save.data.best - 1].name} (${save.data.best} von ${CHECKPOINTS.length})` : 'noch keiner'}.${save.saved ? '' : ' <b>Dieser Browser speichert nichts dauerhaft. Bitte den Spielstand als Text sichern.</b>'}</p>
+      <div class="more">${btn('view backup', 'Spielstand kopieren / einfügen')}${btn('view wipe', 'Fortschritt zurücksetzen')}${btn('sandbox', 'Sandbox-Modus: ' + (save.sandbox ? 'an' : 'aus'), '', save.sandbox ? 'in' : '')}</div>
+      <p class="text">Sandbox: alles frei zum Ausprobieren, ohne Verdienst. Dein Spielstand bleibt unberührt.</p>`,
+    backup: () => `<h3>Spielstand sichern</h3><p class="text">Den Text kopieren und irgendwo ablegen, zum Beispiel in den Notizen. Zum Zurückholen den Text einfügen und laden. Das Laden ersetzt den jetzigen Stand.</p>
+      <textarea id="gText" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Spielstand als Text"></textarea>
+      <div class="more">${btn('copy', 'Kopieren')}${btn('paste', 'Einfügen')}${btn('import', 'Text laden')}${btn('view parts', 'Zurück')}</div>`,
+    wipe: () => `<h3>Fortschritt zurücksetzen?</h3><p class="text">Credits, Teile und Fahrzeuge werden gelöscht. Du beginnst wieder mit dem Starter ab Werk. Das lässt sich nur mit einem gesicherten Spielstand rückgängig machen.</p>
+      <div class="more">${btn('view parts', 'Abbrechen')}${btn('wipe', 'Ja, alles löschen', '', 'bad')}</div>`
+  };
+  function draw(view = garage.view) {
+    const top = view === garage.view ? body.scrollTop : 0, act = document.activeElement?.dataset?.a; garage.view = view;
+    body.innerHTML = VIEWS[view](); body.scrollTop = top;
+    if (view === 'backup') $('gText').value = save.exportText();
+    // Tastatur: Fokus auf derselben Zeile halten
+    if (act) { const id = act.split(' ').slice(1).join(' '); for (const b of body.querySelectorAll('button')) if (id && b.dataset.a.endsWith(id)) { b.focus({ preventScroll: true }); break; } }
+    $('gCredits').textContent = save.sandbox ? 'alles frei' : cr(save.credits); $('gTag').hidden = !save.sandbox; showCredits(save);
+  }
+  const text = () => $('gText');
+  const ACT = {
+    view: v => draw(v),
+    fit: (part, n) => { if (save.fit(part, +n)) { onCar(); draw(); toast(stages(save.car, part)[n].name + ' eingebaut'); } },
+    buy: (part, n) => { const s = stages(save.car, part)[n]; if (save.buy(part, +n)) { onCar(); draw(); toast(s.name + ' gekauft und eingebaut'); } else poor(s.price); },
+    use: (_, key) => { if (save.useCar(key)) { onCar(); draw(); toast(car.spec.label + ' steht bereit'); } },
+    buycar: (_, key) => { if (save.buyCar(key)) { onCar(); draw(); toast(car.spec.label + ' gekauft'); } else poor(SHOP[key].price); },
+    sandbox: () => { save.setSandbox(!save.sandbox); onCar(); onRestart(); draw(); toast(save.sandbox ? 'Sandbox an, neue Fahrt ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv', 3500); },
+    wipe: () => { save.wipe(); onCar(); onRestart(); draw('parts'); toast('Neues Spiel gestartet'); },
+    async copy() {
+      const t = text(), s = t.value; let ok = false;
+      try { await navigator.clipboard.writeText(s); ok = true; } catch (_) { t.focus({ preventScroll: true }); t.select(); try { ok = document.execCommand('copy'); } catch (_) { /* bleibt markiert */ } }
+      toast(ok ? 'Spielstand kopiert' : 'Text ist markiert, bitte von Hand kopieren');
+    },
+    async paste() {
+      try { const s = await navigator.clipboard.readText(); if (text()) text().value = s; toast('Eingefügt. Mit „Text laden“ übernehmen.'); }
+      catch (_) { if (!text()) return; text().value = ''; text().focus({ preventScroll: true }); toast('Lange auf das Textfeld tippen und „Einfügen“ wählen', 4000); }
+    },
+    import: () => {
+      if (!save.importText(text().value)) return toast('Das ist kein vollständiger Spielstand. Es wurde nichts geändert.', 4000);
+      if (save.sandbox) save.setSandbox(false);
+      onCar(); onRestart(); draw('parts'); toast('Spielstand geladen');
+    }
+  };
+  const poor = n => toast(`Dafür fehlen noch ${cr(n - save.credits)}. Checkpoints und die Hütte bringen Credits.`, 3500);
+  function open() {
+    if (garage.open) return;
+    garage.open = true; garage.at = performance.now(); release(); readInput(car);
+    $('toast').classList.remove('show'); $('garage').hidden = false; draw('parts'); body.scrollTop = 0; $('gClose').focus({ preventScroll: true });
+  }
+  function close() {
+    if (!garage.open) return;
+    garage.open = false; document.activeElement?.blur?.(); $('garage').hidden = true; release(); readInput(car); hud(car);
+  }
+  // Der Tipp, der die Garage öffnet, darf dort nicht gleich noch einmal als Klick ankommen
+  $('garage').addEventListener('click', e => {
+    if (performance.now() - garage.at < 350) return;
+    if (e.target.closest('#gClose')) return close();
+    const b = e.target.closest('[data-a]'); if (!b || b.getAttribute('aria-disabled') === 'true') return;
+    const [act, ...arg] = b.dataset.a.split(' '); ACT[act](...arg);
+  });
+  addEventListener('keydown', e => { if (garage.open && e.code === 'Escape') close(); });
+  return open;
 }
 
 /* ---------- Alles verdrahten ---------- */
-export function initUI({ car, mud, trip, models }) {
-  // Scrollen, Zoomen, Lupe und Kontextmenü unterbinden. Nur die Schalter behalten ihr touchstart.
+export function initUI({ car, mud, trip, models, save }) {
+  // Scrollen, Zoomen, Lupe und Kontextmenü unterbinden. Nur die Schalter behalten ihr touchstart, die Garage darf mit einem Finger scrollen.
+  const allowed = (ev, e) => {
+    const el = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (!el) return false;
+    if (!el.closest('#garage')) return ev === 'touchstart' && !!el.closest('.sw, #turnOk, #arrive');
+    if (ev === 'touchstart' || ev === 'touchmove') return e.touches.length < 2;
+    return ev === 'wheel' || el.tagName === 'TEXTAREA' && !ev.startsWith('gesture');
+  };
   for (const ev of ['touchstart', 'touchmove', 'gesturestart', 'gesturechange', 'contextmenu', 'dblclick', 'wheel', 'selectstart', 'dragstart'])
-    document.addEventListener(ev, e => { if (e.cancelable && !(ev === 'touchstart' && e.target.closest('.sw, #turnOk, #arrive'))) e.preventDefault(); }, { passive: false });
+    document.addEventListener(ev, e => { if (e.cancelable && !allowed(ev, e)) e.preventDefault(); }, { passive: false });
 
   initSteer(); initGas(); initCamGestures();
   hold($('brake'), v => touch.brake = v);
@@ -176,32 +275,47 @@ export function initUI({ car, mud, trip, models }) {
     toast(a ? a.name + ' · lang drücken löst' : had ? 'Winde gelöst' : w.hidden ? w.hidden.name + ' verdeckt: ' + w.hiddenBy.kind + ' im Weg' : 'Kein Anker in Reichweite');
   };
   tapOrHold($('bHook'), 450, hook, unhook);
-  addEventListener('keydown', e => { keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (e.code === 'KeyE' && !e.repeat) hook(); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
+  addEventListener('keydown', e => { if (garage.open) return; keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (e.code === 'KeyE' && !e.repeat) hook(); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
   addEventListener('keyup', e => { keys[e.code] = 0; });
   addEventListener('blur', release);
 
+  /* Fehlt das Teil noch, zeigt der Schalter mit Schloss das Ziel statt des Zustands */
+  const lockable = (el, open, txt, on, goal) => { label(el, open ? txt : goal, open && on, !open); el.classList.toggle('locked', !open); };
   function syncUI() {
-    const s = car.spec;
-    label($('bCar'), s.label, car.key === 'fourby');
-    label($('bDrive'), s.canLock ? ['Heck', '4WD', 'Sperre'][car.drive] : 'Front', car.drive > 0, !s.canLock);
-    label($('bLow'), car.low ? 'Low' : 'Normal', car.low, !s.canLow);
-    label($('bTyre'), s.bar[car.aired], car.aired);
+    const s = car.spec, base = s.rear ? 'Heck' : 'Front';
+    lockable($('bDrive'), s.driveMax > 0, [base, '4WD', 'Sperre'][car.drive], car.drive > 0, 'Allrad');
+    lockable($('bLow'), s.canLow, car.low ? 'Low' : 'Normal', car.low, 'Low');
+    lockable($('bTyre'), s.air > 0, s.bar[car.aired], car.aired, 'Luft ab');
+    showCredits(save);
     for (const k in models) models[k].grp.visible = k === car.key;
+    models[car.key].setTyre(s.tread);
+  }
+  /* Baut die Teile aus der Garage ein. Neu dazugekommene Technik ist gleich eingeschaltet. */
+  function applyCar() {
+    const old = car.spec, fresh = save.car !== car.key;
+    car.refit(save.car, save.loadout()); const s = car.spec;
+    if (fresh || s.driveMax > old.driveMax) car.drive = s.driveMax;
+    if (fresh || !old.canLow) car.low = s.canLow;
+    if (!old.air && s.air) car.aired = 1;
+    syncUI(); hud(car);
   }
   function doReset(all) {
-    if (all) { mud.reset(); trip.reset(); }
+    if (all) { mud.reset(); trip.reset(); save.newRun(); }
     $('arrive').hidden = true;
     const s = trip.spot; car.place(s.x, s.z, s.yaw); for (const w of car.wheels) w.clog = 0; models[car.key].dirt.fill(0); snapCam(car);
     toast(all ? 'Neu am Start, Schlamm geglättet' : (s.name ? 'Checkpoint ' + s.name : 'Am Start') + '. Lang drücken: ganz von vorn.', 3500);
   }
-  tap($('bCar'), () => {
-    const [x, , z] = car.p, y = car.yaw(); car.setCar(car.key === 'starter' ? 'fourby' : 'starter');
-    if (car.spec.canLock) { car.drive = 2; car.low = true; }
-    car.place(x, z, y); syncUI(); toast(car.key === 'fourby' ? '4x4: Stollenreifen, Sperre, Low-Range' : 'Starter: Frontantrieb, offenes Diff, Straßenreifen');
+  const openGarage = initGarage(car, save, applyCar, () => doReset(true));
+  /* Hinweis auf die nächste Stufe eines Teils */
+  const hint = part => { const n = save.fitted(part) + 1, s = stages(save.car, part)[n]; return s ? n <= save.owned(part) ? `${s.name} liegt in der Garage bereit.` : `${s.name} gibt es in der Garage für ${cr(s.price)}.` : ''; };
+  tap($('bGarage'), openGarage);
+  tap($('bDrive'), () => {
+    const s = car.spec; if (!s.driveMax) return toast('Nur Frontantrieb. ' + hint('drive'), 3500);
+    car.drive = (car.drive + 1) % (s.driveMax + 1); syncUI();
+    toast([s.rear ? 'Nur Heckantrieb' : 'Nur Frontantrieb', s.driveMax < 2 ? 'Allrad. ' + hint('drive') : 'Allrad, Achsdiffs offen', 'Allrad mit gesperrten Diffs'][car.drive]);
   });
-  tap($('bDrive'), () => { if (!car.spec.canLock) return toast('Der Starter hat nur Frontantrieb mit offenem Diff.'); car.drive = (car.drive + 1) % 3; syncUI(); toast(['Nur Heckantrieb', 'Allrad, Achsdiffs offen', 'Allrad mit gesperrten Diffs'][car.drive]); });
-  tap($('bLow'), () => { if (!car.spec.canLow) return toast('Low-Range gibt es nur im 4x4.'); car.low = !car.low; syncUI(); });
-  tap($('bTyre'), () => { car.aired ^= 1; syncUI(); toast(car.aired ? 'Luft abgelassen: größere Auflage, sinkt weniger ein' : 'Straßendruck: rollt leichter, sinkt tiefer ein'); });
+  tap($('bLow'), () => { if (!car.spec.canLow) return toast('Noch kein Kriechgang. ' + hint('low'), 3500); car.low = !car.low; syncUI(); });
+  tap($('bTyre'), () => { if (!car.spec.air) return toast('Luft ablassen geht noch nicht. ' + hint('air'), 3500); car.aired ^= 1; syncUI(); toast(car.aired ? 'Luft abgelassen: größere Auflage, sinkt weniger ein' : 'Straßendruck: rollt leichter, sinkt tiefer ein'); });
   tapOrHold($('bReset'), 650, () => doReset(false), () => doReset(true));
   if (!document.documentElement.requestFullscreen) $('bFull').hidden = true;
   tap($('bFull'), async () => {
@@ -212,7 +326,8 @@ export function initUI({ car, mud, trip, models }) {
   });
   tap($('goOn'), () => { $('arrive').hidden = true; });
   tap($('again'), () => doReset(true));
+  tap($('toGarage'), openGarage);
   tap($('turnOk'), () => { $('turn').hidden = true; });
 
-  syncUI();
+  applyCar(); car.place(trip.spot.x, trip.spot.z, trip.spot.yaw);
 }
