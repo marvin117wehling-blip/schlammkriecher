@@ -28,6 +28,10 @@ function bough(b, cell, p, a, l, w, rise, sag, roll, segs, wide, c0, c1, out = 0
     rows.push(cols.map(s => { const q = s * w / 2, d = -Math.abs(s) * w * wide; return { p: [p[0] + ca * r - sa * q * cr, y + q * sr + d, p[2] + sa * r + ca * q * cr], uv: [lerp(u0, u1, (s + 1) / 2), lerp(v0, v1, t)], t }; }));
   }
   const put = q => { const m = Math.hypot(q.p[0] - p[0] * 0.5, q.p[2] - p[2] * 0.5) || 1, n = Math.hypot(1, out), k = 0.25 + 0.75 * q.t; b.pos.push(...q.p); b.nor.push(q.p[0] / m / n, out / n, q.p[2] / m / n); b.col.push(...[0, 1, 2].map(i => lerp(A[i], B[i], k))); b.uv.push(...q.uv); };
+  if (b.shade) {                                             // Schattenraute: ein Zweig wirft den Schatten einer schmalen Raute statt der ausgestanzten Karte
+    const M = rows.map(q => q[cols.length >> 1].p), o = wide ? [0, 0, 0] : [0, 1, 2].map(i => (rows[0][0].p[i] - rows[0][1].p[i]) / 2), at = t => { const k = Math.min(segs - 1, Math.floor(t * segs)), f = t * segs - k; return [0, 1, 2].map(i => lerp(M[k][i], M[k + 1][i], f) + o[i]); };
+    const e = at(0.12), f = at(0.97), h = at(0.55), n = [-sa * w * 0.3 * cr, w * 0.3 * sr, ca * w * 0.3 * cr], L = h.map((v, i) => v - n[i]), R = h.map((v, i) => v + n[i]); b.shade.push(...e, ...L, ...R, ...R, ...L, ...f);
+  }
   for (let k = 0; k < segs; k++) for (let i = 0; i + 1 < cols.length; i++) { const a0 = rows[k][i], a1 = rows[k][i + 1], b0 = rows[k + 1][i], b1 = rows[k + 1][i + 1]; for (const q of [a0, b0, a1, a1, b0, b1]) put(q); }
 }
 /* Stehende Karte: Gras und Farnspitzen */
@@ -137,6 +141,16 @@ export function createForest(THREE, scene, mats, cast) {
   const split = items => { const by = new Map(); for (const o of items) { const k = Math.floor(o.z / ZONE); if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by.values()]; };
   const leafy = f => { const b = new Build(); f(b); return b.geo(); };
 
+  /* Kronen tragen ihre Schattenrauten hinten in derselben Geometrie. Beim Zeichnen der Schattenkarte wird nur der Ausschnitt umgestellt:
+     kein zusätzlicher Aufruf, und die Karte muss kein Blattwerk mehr abtasten (das hat den Schatten mehrfach so teuer gemacht wie den ganzen übrigen Wald). */
+  const leafyCrown = f => {
+    const b = new Build(); b.shade = []; f(b); const n = b.pos.length / 3, m = b.shade.length / 3; for (const v of b.shade) b.pos.push(v); for (let i = 0; i < m; i++) { b.nor.push(0, 1, 0); b.col.push(0, 0, 0); b.uv.push(0, 0); }
+    const g = b.geo(); g.userData.leaves = n; g.userData.shade = m; g.setDrawRange(0, n); return g;
+  };
+  const opaque = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  for (const [k, v] of [['map', null], ['alphaTest', 0]]) Object.defineProperty(opaque, k, { get: () => v, set() {} });   // Three.js kopiert vor jedem Schattenbild beides vom Blattwerk herüber, damit wären die Rauten weggestanzt
+  const shadeOn = (r, o, c, sc, g) => g.setDrawRange(g.userData.leaves, g.userData.shade), shadeOff = (r, o, c, sc, g) => g.setDrawRange(0, g.userData.leaves);
+
   /* Stämme: eine Form für alle Arten, Maße und Rindenton kommen je Baum aus Matrix und Farbe */
   const stems = [stemGeo(true), stemGeo(false)];
   function stemGeo(fine) {
@@ -146,12 +160,12 @@ export function createForest(THREE, scene, mats, cast) {
   }
   const tone = { pine: rgb(STEM.pine.hex), spruce: rgb(STEM.spruce.hex), birch: rgb(STEM.birch.hex) }, bark = o => tone[o.kind].map(v => v * o.tint);
   const stemAt = o => { const k = STEM[o.kind]; return m.compose(P.set(o.x, hardHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.yaw), S.set(o.s * k.r / 0.2, (o.s * k.h + o.lift) / 9, o.s * k.r / 0.2)); };
-  const crowns = {}; for (const k in STEM) crowns[k] = [leafy(b => CROWNS[k](b, true)), leafy(b => CROWNS[k](b, false))];
+  const crowns = {}; for (const k in STEM) crowns[k] = [leafyCrown(b => CROWNS[k](b, true)), leafyCrown(b => CROWNS[k](b, false))];
   for (const part of split(trees())) {
     const Z = zone(part[0].z), near = part.filter(o => o.near), far = part.filter(o => !o.near);
     if (near.length) Z.swap.push([make(stems[0], mats.bark, near, { shadow: true, casts: true, place: stemAt, tint: bark }), stems]);
     if (far.length) make(stems[1], mats.bark, far, { place: stemAt, tint: bark });
-    for (const k in crowns) for (const [l, fine] of [[near, true], [far, false]]) { const own = l.filter(o => o.kind === k); if (!own.length) continue; const im = make(crowns[k][fine ? 0 : 1], mats.leaf, own, { casts: fine }); if (fine) Z.swap.push([im, crowns[k]]); }
+    for (const k in crowns) for (const [l, fine] of [[near, true], [far, false]]) { const own = l.filter(o => o.kind === k); if (!own.length) continue; const im = make(crowns[k][fine ? 0 : 1], mats.leaf, own, { casts: fine }); if (fine) { im.customDepthMaterial = opaque; im.onBeforeShadow = shadeOn; im.onAfterShadow = shadeOff; Z.swap.push([im, crowns[k]]); } }
   }
 
   /* Unterholz: Reihenfolge der Listen ist zufällig, count schneidet je Stufe hinten ab */
