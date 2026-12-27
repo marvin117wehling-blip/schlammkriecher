@@ -1,7 +1,7 @@
 /* Prüfung von Garage, Speicherstand und Wirkung der Teile ohne Browser:  node tests/garage.mjs */
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as same } from 'node:util';
-import { CARS, WINCH, SHOP, SHARED, CAR_PARTS, FULL, PAY, G, buildSpec, buildWinch } from '../js/config.js';
+import { CARS, WINCH, SHOP, SHARED, CAR_PARTS, FULL, PAY, CARGO, G, buildSpec, buildWinch } from '../js/config.js';
 import { Progress, normalize, stages } from '../js/progress.js';
 import { MudField } from '../js/mudpatch.js';
 import { Vehicle } from '../js/physics.js';
@@ -42,6 +42,18 @@ let runs = 0; for (; p.credits < SHOP.fourby.price; runs++) { p.newRun(); p.reac
 check(p.buyCar('fourby') && p.car === 'fourby' && p.fitted('tyre') === 0, '4x4 gekauft, ab Werk ausgestattet'); check(p.useCar('starter') && p.fitted('tyre') === 1, 'jedes Auto behält seine eigenen Teile');
 const trips = Math.ceil(SHOP.fourby.price / full), all = Object.keys(SHOP).reduce((a, k) => a + SHOP[k].price + CAR_PARTS.reduce((b, q) => b + SHOP[k][q].reduce((d, s) => d + (s.price || 0), 0), 0), 0) + Object.values(SHARED).flat().reduce((d, s) => d + (s.price || 0), 0);
 check(trips >= 3 && trips <= 5, 'Sparziel 4x4 nach wenigen Fahrten', `${trips} Fahrten, alles zusammen ${all} Cr oder ${Math.ceil(all / full)} Fahrten`);
+
+console.log('Ladung');
+check(CARGO.none.bonus === 0 && !CARGO.none.mass && CARGO.light.bonus > 0 && CARGO.heavy.bonus > CARGO.light.bonus && CARGO.heavy.mass > CARGO.light.mass, 'mehr Holz, mehr Bonus', Object.values(CARGO).map(o => `${o.label} ${o.mass || 0} kg +${o.bonus} Cr`).join(', '));
+{
+  const st = new Store(), g = new Progress(st); check(g.cargo === 'none' && g.setCargo('heavy') && g.cargo === 'heavy' && !g.setCargo('gold') && !g.setCargo('toString') && new Progress(st).cargo === 'heavy', 'frei wählbar, bleibt gespeichert, Unbekanntes wird abgelehnt');
+  for (const key of ['light', 'heavy']) { g.newRun(); const a = g.credits, b = g.reach(1, false, key), c2 = g.reach(PAY.cp.length, true, key); g.newRun(); const plain = g.reach(1, false) + g.reach(PAY.cp.length, true); check(b <= PAY.cp[0] && b + c2 - plain === CARGO[key].bonus && g.credits - a === b + c2 + plain, `${CARGO[key].label}: Bonus genau einmal und erst an der Hütte`, `+${b + c2 - plain} Cr`); }
+  g.setSandbox(true); check(g.cargo === 'none' && g.setCargo('light') && g.reach(PAY.cp.length, true, 'light') === 0, 'Sandbox: eigene Ladung, kein Bonus'); g.setSandbox(false); check(g.cargo === 'heavy', 'Sandbox aus: gewählte Ladung ist wieder da');
+  // Stand von vor dem Anhänger, wörtlich so gespeichert
+  const old = '{"v":1,"credits":2345,"car":"fourby","cars":{"starter":{"own":{"tyre":2,"lift":1,"drive":0,"low":1},"fit":{"tyre":1,"lift":1,"drive":0,"low":1}},"fourby":{"own":{"tyre":1,"lift":0,"drive":0,"low":0},"fit":{"tyre":1,"lift":0,"drive":0,"low":0}}},"shared":{"own":{"air":1,"winch":1},"fit":{"air":1,"winch":0}},"paid":[1,1,1,0,0,0,0],"best":5,"goals":4}';
+  const om = new Store({ [KEY]: old }), m = new Progress(om), { cargo, ...rest } = m.data; check(cargo === 'none' && same(rest, JSON.parse(old)) && !m.notice && !(KEY + '.defekt' in om.o), 'alter Spielstand ohne Ladung: Credits, Teile und Fortschritt unverändert, Ladung leer', `${m.credits} Cr`);
+  m.setCargo('light'); const back = new Progress(new Store()); check(back.importText(m.exportText()) && back.cargo === 'light' && back.credits === 2345, 'Text-Backup nimmt die Ladung mit'); check(['x', 7, null, {}, '__proto__'].every(v => normalize({ ...JSON.parse(old), cargo: v }).cargo === 'none' && normalize({ ...JSON.parse(old), cargo: v }).credits === 2345), 'unsinnige Ladung wird leer, der Rest bleibt');
+}
 
 console.log('Speicherstand');
 const snap = JSON.stringify(p.data); check(JSON.stringify(new Progress(store).data) === snap, 'Neuladen liefert denselben Stand');

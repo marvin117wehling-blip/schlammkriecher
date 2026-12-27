@@ -1,9 +1,9 @@
 /* =====================================================================
    Fortschritt – ohne Three.js und ohne DOM: Credits, gekaufte und eingebaute
-   Teile, Fahrzeuge, erreichte Checkpoints, Speicherstand, Text-Backup, Sandbox.
+   Teile, Fahrzeuge, gewählte Ladung, erreichte Checkpoints, Speicherstand, Text-Backup, Sandbox.
    Preise und Stufen stehen in config.js (SHOP, SHARED, PAY).
    ===================================================================== */
-import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY } from './config.js';
+import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, CARGO } from './config.js';
 
 const KEY = 'schlammkriecher.stand', BAK = KEY + '.vorher', BROKEN = KEY + '.defekt';
 const VERSION = 1, MAX_CREDITS = 999999, HEAD = 'SCHLAMM1';
@@ -19,13 +19,15 @@ function garageSlot(raw, key, parts) {
   for (const p of parts) { own[p] = int(o[p], 0, stages(key, p).length - 1, 0); fit[p] = int(f[p], 0, own[p], own[p]); }
   return { own, fit };
 }
-/* Prüft jeden Wert einzeln: Unsinn wird durch den Anfangswert ersetzt, Unbekanntes fällt weg. {} ergibt ein neues Spiel. */
+/* Prüft jeden Wert einzeln: Unsinn wird durch den Anfangswert ersetzt, Unbekanntes fällt weg. {} ergibt ein neues Spiel.
+   Neue Felder brauchen deshalb keine neue VERSION: Stände von früher bekommen einfach den Anfangswert (cargo: ohne Anhänger). */
 export function normalize(raw) {
   const r = obj(raw), cars = {};
   for (const key in SHOP) cars[key] = key === 'starter' || obj(r.cars)[key] ? garageSlot(obj(r.cars)[key], key, CAR_PARTS) : null;
   return {
     v: VERSION, credits: int(r.credits, 0, MAX_CREDITS, PAY.start), car: typeof r.car === 'string' && Object.hasOwn(cars, r.car) && cars[r.car] ? r.car : 'starter',
     cars, shared: garageSlot(r.shared, 'starter', SHARED_PARTS),
+    cargo: typeof r.cargo === 'string' && Object.hasOwn(CARGO, r.cargo) ? r.cargo : 'none',
     paid: PAY.cp.map((_, n) => int(obj(r.paid)[n], 0, 1, 0)),               // seit der letzten Ankunft schon voll bezahlt
     best: int(r.best, 0, PAY.cp.length, 0), goals: int(r.goals, 0, MAX_CREDITS, 0)   // weitester Checkpoint (Anzahl), Ankünfte
   };
@@ -99,15 +101,19 @@ export class Progress {
   }
   useCar(key) { if (!this.now.cars[key]) return false; this.now.car = key; this.commit(); return true; }
 
+  /* Ladung ab dem nächsten Start, alle frei wählbar. Ob der Anhänger gerade dranhängt, weiß nur das Auto (car.trailer.on). */
+  get cargo() { return this.now.cargo; }
+  setCargo(key) { if (!Object.hasOwn(CARGO, key)) return false; this.now.cargo = key; this.commit(); return true; }
+
   /* ---------- Verdienst ---------- */
   newRun() { this.cp = 0; this.earned = 0; }
-  /* count = Anzahl erreichter Checkpoints dieser Fahrt, goal = an der Hütte. Liefert die Gutschrift. */
-  reach(count, goal) {
+  /* count = Anzahl erreichter Checkpoints dieser Fahrt, goal = an der Hütte, cargo = dort noch angekuppelte Ladung. Liefert die Gutschrift. */
+  reach(count, goal, cargo = 'none') {
     if (this.sandbox) return 0;
     const d = this.data; let got = 0;
     for (; this.cp < count; this.cp++) { got += Math.round(PAY.cp[this.cp] * (d.paid[this.cp] ? PAY.again : 1)); d.paid[this.cp] = 1; }
     d.best = Math.max(d.best, count);
-    if (goal) { got += PAY.goal; d.goals++; d.paid.fill(0); }
+    if (goal) { got += PAY.goal + CARGO[cargo].bonus; d.goals++; d.paid.fill(0); }
     d.credits = Math.min(MAX_CREDITS, d.credits + got); this.earned += got; this.save();
     return got;
   }

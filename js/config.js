@@ -46,6 +46,25 @@ export const WINCH = {
   mount: { starter: [-0.10, 0.74], fourby: [-0.19, 0.84] }   // Abschlepppunkt: Höhe zum Schwerpunkt, Abstand vor der Vorderachse
 };
 
+/* ---------- Ladung: wählbar in der Garage, der Bonus kommt nur mit angekuppeltem Anhänger an der Hütte dazu ----------
+   mass = Anhänger samt Holz (kg), logs = Stämme, comH = Höhe des Schwerpunkts, sag = Einfederung in Ruhe (m) */
+export const CARGO = {
+  none: { label: 'Leer', bonus: 0, info: 'Ohne Anhänger' },
+  light: { label: 'Holz leicht', bonus: 80, info: 'Halbe Ladung, 6 schlanke Stämme', mass: 320, logs: 6, comH: 0.62, sag: 0.05 },
+  heavy: { label: 'Holz schwer', bonus: 180, info: 'Volle Ladung, 12 dicke Stämme', mass: 720, logs: 12, comH: 0.76, sag: 0.07 }
+};
+/* Der Anhänger selbst, für beide Ladungen gleich. Längen ab Kugelkopf nach hinten. */
+export const TRAILER = {
+  hitch: { starter: [-0.13, 0.72], fourby: [-0.26, 0.81] },   // Kugelkopf am Auto: Höhe zum Schwerpunkt, Abstand hinter der Hinterachse
+  coupler: 0.44,      // m – Höhe der Kupplung am gerade stehenden Anhänger
+  axle: 2.15, com: 2.0,   // m – Achse und Schwerpunkt. Der Schwerpunkt liegt davor, daraus entstehen rund 7 % Stützlast
+  track: 1.5, R: 0.33, W: 0.17, contact: 0.17, travel: 0.17, clear: 0.37,   // schmale, hart gepumpte Reifen, gekröpfte Achse
+  muDirt: 0.72, muMud: 0.42, brake: 0.55,   // Haftung, Bremskraft als Anteil der Radlast (bremst mit dem Auto mit)
+  bend: 0.9,          // rad – ab diesem Knickwinkel (52°) drückt der Anschlag dagegen
+  twist: 0.45,        // rad – so weit darf sich der Anhänger gegen das Auto verdrehen
+  steady: 260         // Nm – Reibung der Kupplung, hält ihn beim Rückwärtsfahren ruhig
+};
+
 export const LOW_RATIO = 2.5;
 export const G = 9.81;
 
