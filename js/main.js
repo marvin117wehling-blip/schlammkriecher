@@ -26,7 +26,7 @@ function resize() {
 let slowT = 0, level = 0;
 function watch(dt) {
   slowT = dt > 1 / 38 ? slowT + dt : Math.max(0, slowT - dt * 0.6);
-  if (slowT > 3 && level < 2) { level++; slowT = 0; if (level === 1) { dpr = Math.min(dpr, 1); resize(); } else world.sun.castShadow = false; }
+  if (slowT > 3 && level < 2) { level++; slowT = 0; world.effects.setLevel(level); if (level === 1) { dpr = Math.min(dpr, 1); resize(); } else world.sun.castShadow = false; }
 }
 function advance(dt) {
   if (inGarage()) return;                                    // in der Garage steht die Fahrt still
@@ -35,7 +35,7 @@ function advance(dt) {
   if (n === 16) acc = 0;
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
-  world.spray(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
+  world.effects.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
   if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save); }
 }
 const render = () => renderer.render(world.scene, world.camera);
