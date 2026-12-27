@@ -2,7 +2,7 @@
    Fahrphysik – komplett ohne Three.js: Federung, Radlast, Schlupf,
    Sperre, Low-Range, Bodenfreiheit, Seilwinde.
    ===================================================================== */
-import { TUNE, CARS, WINCH, LOW_RATIO, G, clamp, lerp, smooth } from './config.js';
+import { TUNE, WINCH, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
 import { hardHeight, groundHeight, edgeL, edgeR, Z_MIN, Z_MAX, OFFROAD, START } from './track.js';
 
@@ -68,7 +68,7 @@ export class Winch {
     for (let i = 0; i < this.anchors.length; i++) {
       if (this.tried[i]) continue;
       const a = this.anchors[i], d = this.distTo(a);
-      if (d > WINCH.range || d < WINCH.minDist + 0.5) continue;
+      if (d > car.winchSpec.range || d < WINCH.minDist + 0.5) continue;
       const cos = ((a.x - this.x) * fx + (a.z - this.z) * fz) / d;
       const score = d * (2 - cos) + (cos > 0.35 ? 0 : 100) + (d < 5 ? 20 : 0);   // sehr nahe Anker bringen kaum Weg
       if (score >= best && score >= bestHidden) continue;
@@ -84,10 +84,10 @@ export class Winch {
   distTo(a) { return Math.hypot(a.x - this.x, a.y - this.y, a.z - this.z); }
 
   step(car, dt) {
-    const a = this.anchor; if (!a) return;
+    const a = this.anchor, spec = car.winchSpec; if (!a) return;
     this.locate(car);
     const d = this.dist = this.distTo(a);
-    if (d > WINCH.maxRope) { this.detach(); this.lost = true; return; }
+    if (d > spec.maxRope) { this.detach(); this.lost = true; return; }
     const nx = (a.x - this.x) / d, ny = (a.y - this.y) / d, nz = (a.z - this.z) / d;
     const rx = this.x - car.p[0], ry = this.y - car.p[1], rz = this.z - car.p[2], v = car.v, W = car.w;
     const closing = (v[0] + W[1] * rz - W[2] * ry) * nx + (v[1] + W[2] * rx - W[0] * rz) * ny + (v[2] + W[0] * ry - W[1] * rx) * nz;
@@ -100,10 +100,10 @@ export class Winch {
     const pulling = held && this.armed && !this.blocked;
     this.power = clamp(this.power + (pulling ? dt / WINCH.rampUp : -dt / WINCH.rampDown), 0, 1);
 
-    const max = WINCH.pull * car.spec.mass * G, limit = max * this.power;
+    const max = spec.pull * car.spec.mass * G, limit = max * this.power;
     let reel = 0;
     if (pulling) {
-      reel = this.len > d ? WINCH.takeUp : WINCH.speed * (1 - 0.75 * this.load);
+      reel = this.len > d ? WINCH.takeUp : spec.speed * (1 - 0.75 * this.load);
       this.len -= reel * dt;
     } else {                                                  // Freilauf: Trommel gibt nach, etwas loses Seil bleibt
       this.len += Math.min(0.4 * dt, Math.max(0, d * 1.006 - this.len));
@@ -128,10 +128,12 @@ export class Vehicle {
     this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
     this.setCar('starter'); this.place(START.x, START.z, START.yaw);
   }
-  setCar(key) {
-    const s = this.spec = CARS[key]; this.key = key; this.winch.detach();
-    if (!s.canLock) this.drive = 0;
+  /* fit = eingebaute Stufen { tyre, lift, drive, low, air, winch }, ohne Angabe gelten genau CARS und WINCH */
+  setCar(key, fit) {
+    const s = this.spec = buildSpec(key, fit); this.winchSpec = buildWinch(fit); this.key = key; this.winch.detach();
+    this.drive = Math.min(this.drive, s.driveMax);
     if (!s.canLow) this.low = false;
+    if (!s.air) this.aired = 0;
     const zf = s.wheelBase * (1 - s.frontShare), zr = zf - s.wheelBase, [w, l, h] = s.size;
     this.I = [s.mass * (h * h + l * l) / 13, s.mass * (w * w + l * l) / 12, s.mass * (h * h + w * w) / 11];
     this.towY = WINCH.mount[key][0]; this.towZ = zf + WINCH.mount[key][1];
@@ -155,6 +157,14 @@ export class Vehicle {
       this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false });
     }
     this.steer = 0; this.rev = 0; this.revT = 0; this.belly = 0; this.bellyLoad = 0; this.stuckT = 0; this.state = 0; this.slip = 0; this.sink = 0; this.speed = 0;
+  }
+  /* Umbau an Ort und Stelle: Lage bleibt, nur die Höhe folgt dem neuen Fahrwerk. Das Auto steht danach still. */
+  refit(key, fit) {
+    const old = this.wheels, tread = this.spec.tread, h = this.spec.comH, m = this.m, same = key === this.key;
+    this.setCar(key, fit);
+    const up = this.spec.comH - h; this.p[0] += m[1] * up; this.p[1] += m[4] * up; this.p[2] += m[7] * up;
+    this.v.fill(0); this.w.fill(0);
+    if (same && this.spec.tread === tread) for (let n = 0; n < 4; n++) this.wheels[n].clog = old[n].clog;
   }
   surface(x, z) { return hardHeight(x, z) + this.mud.thickness(x, z); }
   place(x, z, yaw) {
@@ -204,7 +214,7 @@ export class Vehicle {
     const dirDrive = this.rev > 0 ? -1 : 1, cmd = this.rev > 0 ? this.rev : thr;
 
     /* --- Antrieb: Pedal gibt Drehmoment UND Zieldrehzahl vor --- */
-    const ws = this.wheels, awd = this.drive > 0, driven = awd ? [0, 1, 2, 3] : s.canLock ? [2, 3] : [0, 1];
+    const ws = this.wheels, awd = this.drive > 0, driven = awd ? [0, 1, 2, 3] : s.rear ? [2, 3] : [0, 1];
     const ratio = this.low ? LOW_RATIO : 1, omMax = s.vmax / s.R / ratio;
     let omC = 0; for (const i of driven) omC += ws[i].om; omC /= driven.length;
     let tq = 0;
@@ -218,6 +228,7 @@ export class Vehicle {
 
     /* --- Räder --- */
     const comp = [0, 0, 0, 0];
+    const air = this.aired * s.air;                          // 0 = Straßendruck, 1 = voller Geländedruck
     let slipMax = 0, sinkMax = 0, wheelLoad = 0;
     for (let i = 0; i < 4; i++) {
       const w = ws[i];
@@ -234,7 +245,7 @@ export class Vehicle {
         if (h > hard) hard = h;
       }
       // Raycast 2: Schlammoberfläche unter der Aufstandsfläche
-      const L = s.contact[this.aired], hl = L / 2, hw = s.W / 2 * (this.aired ? 1.08 : 1);
+      const L = s.contact[this.aired], hl = L / 2, hw = s.W / 2 * (1 + 0.08 * air);
       const inMud = mud.inside(cx, cz), h0 = hardHeight(cx, cz);
       const thick = inMud ? mud.footprint(cx, cz, hx, hz, hl, hw) : 0;
       const g = Math.max(hard, h0 + thick);
@@ -269,8 +280,8 @@ export class Vehicle {
 
       // Grip: trocken ↔ Schlammfilm, sinkt mit Schlupf und zugeschmiertem Profil
       const mf = w.mud = smooth(0.004, 0.05, thick);
-      const airG = this.aired ? (s.tread ? 1.13 : 1.2) : 1;
-      const muMud = s.muMud * airG * (1 - s.fade * smooth(0.4, 3.2, av)) * (1 - (s.tread ? 0.12 : 0.38) * w.clog);
+      const airG = 1 + lerp(0.2, 0.13, s.tread) * air;         // tread: 0 = Straße, 0,5 = All-Terrain, 1 = Mud-Terrain
+      const muMud = s.muMud * airG * (1 - s.fade * smooth(0.4, 3.2, av)) * (1 - lerp(0.38, 0.12, s.tread) * w.clog);
       const muDry = s.muDirt * (1 - 0.18 * smooth(0.5, 5, av)) * (1 - 0.2 * w.clog);
       const mu = lerp(muDry, muMud, mf);
 
@@ -303,13 +314,13 @@ export class Vehicle {
         w.spray = mf * Math.max(0, av - 0.6);
       }
       // Profil setzt sich zu / reinigt sich
-      if (mf > 0.3) w.clog += dt * (0.03 + 0.16 * Math.min(av, 5)) * (s.tread ? 0.4 : 1);
+      if (mf > 0.3) w.clog += dt * (0.03 + 0.16 * Math.min(av, 5)) * lerp(1, 0.4, s.tread);
       else w.clog -= dt * 0.09 * Math.min(roll, 5);
-      if (s.tread && roll > 2.2) w.clog -= dt * 0.55;                        // Stollen schleudern sich frei
+      if (roll > 2.2) w.clog -= dt * 0.55 * s.tread;                         // Stollen schleudern sich frei
       w.clog = clamp(w.clog, 0, 1);
 
       // Raddrehung
-      const crr = 0.016 + 0.012 * this.aired;
+      const crr = 0.016 + 0.012 * air;
       let T = driven.includes(i) ? tq / driven.length : 0;
       T -= Fx * s.R + crr * Nf * s.R * Math.tanh(w.om * 2) + 0.4 * w.om;
       w.om += T / this.wheelI * dt;

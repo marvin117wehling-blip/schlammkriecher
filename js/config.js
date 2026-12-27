@@ -54,6 +54,90 @@ export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+/* =====================================================================
+   Garage: Ausbaustufen, Preise und Verdienst.
+   CARS, TUNE und WINCH bleiben unangetastet. Eine Stufe überschreibt nur die Werte in "set":
+   - CARS.starter ist der Starter ab Werk, seine Stufen gehen von dort nach oben.
+   - CARS.fourby und WINCH sind der VOLLE Ausbau. Der 4x4 ab Werk und die Start-Winde liegen
+     darunter, ihre letzte Stufe hat ein leeres "set" und ergibt genau CARS.fourby bzw. WINCH.
+   Stufe 0 ist immer ab Werk dabei. Gekauft wird der Reihe nach, eingebaut werden darf jede eigene Stufe.
+   ===================================================================== */
+const ALL_TERRAIN = { muDirt: 0.79, muMud: 0.50, fade: 0.42, digMul: 1.06, tread: 0.5 };
+const MUD_TERRAIN = { muDirt: 0.84, muMud: 0.60, fade: 0.22, digMul: 1.15, tread: 1 };
+export const CAR_PARTS = ['tyre', 'lift', 'drive', 'low'], SHARED_PARTS = ['air', 'winch'];
+export const PART_NAMES = { tyre: 'Reifen', lift: 'Fahrwerk', drive: 'Antrieb', low: 'Getriebe', air: 'Reifendruck', winch: 'Seilwinde' };
+export const SHOP = {
+  starter: {
+    price: 0, rear: false, info: 'Leichtes Alltagsauto mit Frontantrieb',
+    tyre: [
+      { name: 'Straßenreifen', info: 'Schmiert im Lehm schnell zu' },
+      { name: 'All-Terrain', price: 120, info: 'Mehr Grip im Lehm, Profil setzt sich langsamer zu', set: ALL_TERRAIN },
+      { name: 'Mud-Terrain', price: 260, info: 'Bester Lehmgrip, Stollen reinigen sich beim Drehen selbst', set: MUD_TERRAIN }
+    ],
+    lift: [
+      { name: 'Serienfahrwerk', info: '15 cm Bodenfreiheit' },
+      { name: 'Höherlegung', price: 180, info: '+6 cm Bodenfreiheit, +4 cm Federweg', set: { clear: 0.21, comH: 0.56, travel: 0.23 } }
+    ],
+    drive: [
+      { name: 'Frontantrieb', info: 'Offenes Differential, ein Rad dreht leicht durch', set: { driveMax: 0 } },
+      { name: 'Allrad-Umbau', price: 280, info: 'Alle vier Räder ziehen, zuschaltbar', set: { driveMax: 1 } },
+      { name: 'Sperren', price: 240, info: 'Alle Räder drehen gleich schnell, auch wenn eines in der Luft hängt', set: { driveMax: 2, canLock: true } }
+    ],
+    low: [
+      { name: 'Straßengetriebe', info: 'Nur der normale Gang' },
+      { name: 'Low-Range', price: 200, info: '2,5-fache Kraft im Kriechgang, feiner dosierbar am Steilhang', set: { canLow: true } }
+    ]
+  },
+  fourby: {
+    price: 900, rear: true, info: 'Große Räder, Allrad und Low-Range ab Werk',
+    tyre: [
+      { name: 'All-Terrain', info: 'Solider Allrounder, im tiefen Lehm am Limit', set: ALL_TERRAIN },
+      { name: 'Mud-Terrain', price: 320, info: 'Bester Lehmgrip, Stollen reinigen sich beim Drehen selbst', set: {} }
+    ],
+    lift: [
+      { name: 'Serienfahrwerk', info: '22 cm Bodenfreiheit', set: { clear: 0.22, comH: 0.68, travel: 0.23 } },
+      { name: 'Höherlegung', price: 300, info: '+6 cm Bodenfreiheit, +4 cm Federweg', set: {} }
+    ],
+    drive: [
+      { name: 'Allrad, offen', info: 'Heck- oder Allradantrieb, offene Differentiale', set: { driveMax: 1, canLock: false } },
+      { name: 'Sperren', price: 360, info: 'Alle Räder drehen gleich schnell, auch wenn eines in der Luft hängt', set: { driveMax: 2 } }
+    ],
+    low: [{ name: 'Low-Range', info: 'Kriechgang mit 2,5-facher Kraft, ab Werk dabei' }]
+  }
+};
+/* Gilt für alle Fahrzeuge. air: Anteil auf dem Weg vom Straßen- zum Geländedruck aus CARS (bar, contact) */
+export const SHARED = {
+  air: [
+    { name: 'Straßendruck', info: 'Luft ablassen geht noch nicht', air: 0 },
+    { name: 'Ventilausdreher', price: 60, info: 'Etwas Luft ablassen: größere Auflage, sinkt weniger ein', air: 0.5 },
+    { name: 'Kompressor', price: 140, info: 'Voller Geländedruck: größte Auflage, sinkt am wenigsten ein', air: 1 }
+  ],
+  winch: [
+    { name: 'Start-Winde', info: '15 m Reichweite, zieht ruhig und langsam', set: { range: 15, maxRope: 17.5, pull: 0.62, speed: 0.4 } },
+    { name: 'Verstärkte Winde', price: 220, info: '18 m Reichweite, rund 30 % mehr Zugkraft, holt schneller ein', set: {} }
+  ]
+};
+/* Ausbau, der genau CARS und WINCH entspricht (Vorgabe ohne Garage, z. B. in tests/strecke.mjs, und Sandbox) */
+export const FULL = { starter: { tyre: 0, lift: 0, drive: 0, low: 0, air: 2, winch: 1 }, fourby: { tyre: 1, lift: 1, drive: 1, low: 0, air: 2, winch: 1 } };
+/* Fahrzeugwerte aus Grundwerten + eingebauten Stufen. Nur beim Umbau aufrufen, nicht in der Hauptschleife. */
+export function buildSpec(key, fit = FULL[key]) {
+  const s = { ...CARS[key], rear: SHOP[key].rear, air: SHARED.air[fit.air].air };
+  for (const c of CAR_PARTS) Object.assign(s, SHOP[key][c][fit[c]].set);
+  if (s.air < 1) {
+    const bar = CARS[key].bar.map(b => parseFloat(b.replace(',', '.')));
+    s.contact = [s.contact[0], lerp(s.contact[0], s.contact[1], s.air)];
+    s.bar = [s.bar[0], lerp(bar[0], bar[1], s.air).toFixed(1).replace('.', ',') + ' bar'];
+  }
+  return s;
+}
+export const buildWinch = (fit = FULL.starter) => ({ ...WINCH, ...SHARED.winch[fit.winch].set });
+
+/* ---------- Verdienst in Credits ----------
+   cp: je Checkpoint in der Reihenfolge aus track.js, goal: Zielprämie an der Hütte.
+   Wer ohne Ankunft neu startet, bekommt schon bezahlte Checkpoints nur zum Anteil "again" vergütet.
+   Nach einer Ankunft zählt wieder alles voll. */
+export const PAY = { start: 0, cp: [10, 10, 15, 15, 30, 15, 35], goal: 120, again: 0.4 };
+
 /* ---------- Farbhelfer: sRGB-Hex → lineares RGB (0–1) ---------- */
 const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
 export const rgb = hex => [lin(hex >> 16 & 255), lin(hex >> 8 & 255), lin(hex & 255)];
