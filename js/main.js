@@ -6,12 +6,14 @@ import { MUD_TILES, ANCHORS, Trip } from './track.js';
 import { Vehicle } from './physics.js';
 import { Progress } from './progress.js';
 import { loadThree, createRenderer, createWorld, drawCar } from './world.js';
+import { Sound } from './audio.js';
+import { Haptics } from './haptics.js';
 import { $, cam, touch, toast, showGas, readInput, hud, snapCam, moveCam, release, initUI, checkTrip, inGarage } from './ui.js';
 
 const STEP = 1 / 240;
 const MAX_DPR = 1.5;
 let dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
-let renderer, world, mud, car, trip, save;
+let renderer, world, mud, car, trip, save, sound, haptics;
 let lastT = 0, acc = 0, hudT = 0, sizeDirty = false;
 
 function resize() {
@@ -26,7 +28,7 @@ function resize() {
 let slowT = 0, level = 0;
 function watch(dt) {
   slowT = dt > 1 / 38 ? slowT + dt : Math.max(0, slowT - dt * 0.6);
-  if (slowT > 3 && level < 2) { level++; slowT = 0; if (level === 1) { dpr = Math.min(dpr, 1); resize(); } else world.sun.castShadow = false; }
+  if (slowT > 3 && level < 2) { level++; slowT = 0; world.effects.setLevel(level); if (level === 1) { dpr = Math.min(dpr, 1); resize(); } else world.sun.castShadow = false; }
 }
 function advance(dt) {
   if (inGarage()) return;                                    // in der Garage steht die Fahrt still
@@ -35,8 +37,10 @@ function advance(dt) {
   if (n === 16) acc = 0;
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
-  world.spray(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
-  if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save); }
+  world.effects.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.rope(car, dt); showGas(car.input.gas);
+  const hit = car.hit, rub = car.rub; car.hit = car.rub = 0;  // Aufprall und Schleifen seit dem letzten Bild
+  sound.update(car, dt, hit, rub); if (hit > 0.6) haptics.buzz('hit');
+  if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save, haptics); }
 }
 const render = () => renderer.render(world.scene, world.camera);
 function frame(t) {
@@ -61,17 +65,19 @@ async function boot() {
     mud = new MudField(MUD_TILES);
     world = createWorld(mud, { anchors: ANCHORS });
     car = new Vehicle(mud, world.obstacles, world.anchors);
-    trip = new Trip(); save = new Progress(storage());
-    initUI({ car, mud, trip, models: world.models, save });
+    trip = new Trip(); save = new Progress(storage()); sound = new Sound(storage()); haptics = new Haptics(storage());
+    initUI({ car, mud, trip, models: world.models, save, sound, haptics }); sound.listen(window);
   } catch (e) { $('msg').textContent = fail; throw e; }
 
-  document.addEventListener('visibilitychange', () => { release(); car.winch.detach(); hud(car); lastT = 0; });
+  const quiet = on => sound.pause('hidden', on);
+  addEventListener('pagehide', () => quiet(true)); addEventListener('pageshow', () => quiet(document.hidden));
+  document.addEventListener('visibilitychange', () => { quiet(document.hidden); release(); car.winch.detach(); hud(car); lastT = 0; });
   // Nur vormerken: Größe direkt vor dem nächsten Bild ändern, sonst blitzt die Fläche leer auf
   new ResizeObserver(() => { sizeDirty = true; }).observe($('view'));
   resize(); snapCam(car); hud(car);
   $('msg').hidden = true;
   toast(save.notice || 'Folge dem Forstweg zur Hütte. Kein Zeitdruck.', 5000);
-  if (location.hash === '#test') window.__t = { car, mud, trip, save, world, renderer, advance, touch, cam, render };
+  if (location.hash === '#test') window.__t = { car, mud, trip, save, sound, haptics, world, renderer, advance, touch, cam, render };
   else requestAnimationFrame(frame);
 }
 boot();

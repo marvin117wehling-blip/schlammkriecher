@@ -1,9 +1,10 @@
 /* =====================================================================
    Darstellung: Renderer, Licht, Gelände, Schlamm-Mesh, Kulisse,
-   Fahrzeugmodelle, Schlammspritzer, Winden-Anker und Seil.
+   Fahrzeugmodelle, Winden-Anker und Seil. Partikel siehe effects.js.
    ===================================================================== */
 import { CARS, WINCH, clamp, lerp, smooth, rgb } from './config.js';
 import { CELL, N, MUD_X0, MUD_Z0, EDGE } from './mudpatch.js';
+import { createEffects, tailpipe } from './effects.js';
 import { hardHeight, groundHeight, pitDepth, hollow, twist, slabShape, pathX, pathSlope, edgeL, edgeR, bypassX, at, ROOTS, BANK_ROOTS, SLABS, SCENERY, HUT, PILE, SIGN, GOAL, GATE, CHECKPOINTS, trackObstacles } from './track.js';
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
@@ -55,7 +56,7 @@ export function createWorld(mud, { anchors: anchorList = [] } = {}) {
   addScenery(scene);
   const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors)); addAnchors(scene, anchors);
   const models = { starter: makeCar(scene, 'starter'), fourby: makeCar(scene, 'fourby') };
-  return { scene, camera, sun, obstacles, anchors, models, spray: makeSpray(scene), rope: makeRope(scene, camera) };
+  return { scene, camera, sun, obstacles, anchors, models, effects: createEffects(THREE, scene), rope: makeRope(scene, camera) };
 }
 
 /* ---------- Geometrie-Helfer ---------- */
@@ -364,6 +365,7 @@ function makeCar(scene, key) {
   // Winde: Trommelkasten und Seilfenster genau am Abschlepppunkt der Physik
   const [ty, tz] = WINCH.mount[key];
   b.box(0, ty, zf + tz - 0.07, 0.5, 0.15, 0.12, 0x262724); b.box(0, ty, zf + tz - 0.01, 0.2, 0.09, 0.03, 0xb9b5a6);
+  const [ex, ey, ez] = tailpipe(key); b.box(ex, ey, ez + 0.12, 0.07, 0.07, 0.24, 0x55524c);   // Auspuffende
   // Unterboden zwischen den Rädern: genau die Fläche, die aufsitzt
   b.box(0, fb + 0.09, (zf + zr) / 2, s.track - s.W * 2 - 0.12, 0.18, s.wheelBase + 0.5, 0x33332f);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -400,33 +402,6 @@ function tyreGeo(W, R, tread) {
     t.loft([r0, r1].map(r => [P(x - w0, r, -l), P(x + w0, r, -l), P(x + w0, r, l), P(x - w0, r, l)]), rough ? 0x35332e : 0x33322e);
   }
   return t.geo();
-}
-
-/* ---------- Schlammspritzer ---------- */
-function makeSpray(scene) {
-  const PN = 150, pPos = new Float32Array(PN * 3).fill(-50), pVel = new Float32Array(PN * 3), pLife = new Float32Array(PN);
-  const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
-  const pts = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0x4a3a2a, size: 0.075 })); pts.frustumCulled = false; scene.add(pts);
-  let pI = 0, pDebt = 0;
-  return function spray(car, dt) {
-    for (const w of car.wheels) {
-      if (w.spray < 0.05) continue;
-      pDebt += Math.min(w.spray, 6) * dt * 14;
-      while (pDebt > 1) {
-        pDebt--; const k = pI * 3, back = Math.sign(w.vs) || 1, e = Math.random();
-        pPos[k] = w.wx + w.fx * back * car.spec.R * 0.7 + (Math.random() - 0.5) * 0.2; pPos[k + 1] = w.gy + 0.08; pPos[k + 2] = w.wz + w.fz * back * car.spec.R * 0.7 + (Math.random() - 0.5) * 0.2;
-        const sp = Math.min(w.spray, 6) * (0.25 + e * 0.45);
-        pVel[k] = w.fx * back * sp + (Math.random() - 0.5) * 0.9; pVel[k + 1] = 0.8 + sp * 0.75 * Math.random(); pVel[k + 2] = w.fz * back * sp + (Math.random() - 0.5) * 0.9;
-        pLife[pI] = 1.4; pI = (pI + 1) % PN;
-      }
-    }
-    for (let i = 0; i < PN; i++) {
-      if (pLife[i] <= 0) continue; const k = i * 3; pLife[i] -= dt; pVel[k + 1] -= 9.8 * dt;
-      pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
-      if (pLife[i] <= 0 || (pVel[k + 1] < 0 && pPos[k + 1] < car.surface(pPos[k], pPos[k + 2]))) { pLife[i] = 0; pPos[k + 1] = -50; }
-    }
-    pGeo.attributes.position.needsUpdate = true;
-  }
 }
 
 /* ---------- Fahrzeugmodell an den Physikzustand angleichen ---------- */

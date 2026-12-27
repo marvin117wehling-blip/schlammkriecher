@@ -158,8 +158,9 @@ function winchHud(car) {
 
 /* ---------- Fortschritt: Checkpoints, Verdienst und ruhige Ankunft ---------- */
 const cr = n => n.toLocaleString('de-DE') + ' Cr';
-export function checkTrip(trip, car, save) {
+export function checkTrip(trip, car, save, haptics) {
   const e = trip.update(car.p[0], car.p[2]); if (!e) return;
+  haptics.buzz(e === 'goal' ? 'goal' : 'checkpoint');
   const got = save.reach(trip.cp + 1, e === 'goal'); showCredits(save);
   if (e === 'goal') {
     $('earned').textContent = save.sandbox ? 'Sandbox: ohne Verdienst.' : `+${cr(save.earned)} auf dieser Fahrt, davon ${cr(PAY.goal)} Zielprämie. Kontostand ${cr(save.credits)}.`;
@@ -172,7 +173,7 @@ const showCredits = save => { $('bGarage').querySelector('b').textContent = save
    onCar() baut die gewählten Teile ins Auto ein, onRestart() beginnt eine neue Fahrt am Start. */
 const garage = { open: false, at: 0, view: 'parts' };
 export const inGarage = () => garage.open;
-function initGarage(car, save, onCar, onRestart) {
+function initGarage(car, save, sound, haptics, onCar, onRestart) {
   const body = $('gBody');
   const btn = (act, text, small = '', cls = '', off = false) => `<button data-a="${act}" class="${cls}" aria-disabled="${off}">${text}${small ? `<small>${small}</small>` : ''}</button>`;
   const price = n => save.credits >= n ? 'buy' : 'buy poor';
@@ -192,7 +193,7 @@ function initGarage(car, save, onCar, onRestart) {
       <h3>Teile für: ${car.spec.label}</h3><div class="grid">${CAR_PARTS.map(partCard).join('')}</div>
       <h3>Für alle Fahrzeuge</h3><div class="grid">${SHARED_PARTS.map(partCard).join('')}</div>
       <h3>Fortschritt</h3><p class="text">Ankünfte an der Hütte: ${save.data.goals}. Weitester Checkpoint: ${save.data.best ? `${CHECKPOINTS[save.data.best - 1].name} (${save.data.best} von ${CHECKPOINTS.length})` : 'noch keiner'}.${save.saved ? '' : ' <b>Dieser Browser speichert nichts dauerhaft. Bitte den Spielstand als Text sichern.</b>'}</p>
-      <div class="more">${btn('view backup', 'Spielstand kopieren / einfügen')}${btn('view wipe', 'Fortschritt zurücksetzen')}${btn('sandbox', 'Sandbox-Modus: ' + (save.sandbox ? 'an' : 'aus'), '', save.sandbox ? 'in' : '')}</div>
+      <div class="more">${btn('view backup', 'Spielstand kopieren / einfügen')}${btn('view wipe', 'Fortschritt zurücksetzen')}${btn('sandbox', 'Sandbox-Modus: ' + (save.sandbox ? 'an' : 'aus'), '', save.sandbox ? 'in' : '')}${haptics.available ? btn('buzz', 'Vibration: ' + (haptics.on ? 'an' : 'aus'), '', haptics.on ? 'in' : '') : ''}</div>
       <p class="text">Sandbox: alles frei zum Ausprobieren, ohne Verdienst. Dein Spielstand bleibt unberührt.</p>`,
     backup: () => `<h3>Spielstand sichern</h3><p class="text">Den Text kopieren und irgendwo ablegen, zum Beispiel in den Notizen. Zum Zurückholen den Text einfügen und laden. Das Laden ersetzt den jetzigen Stand.</p>
       <textarea id="gText" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Spielstand als Text"></textarea>
@@ -216,6 +217,7 @@ function initGarage(car, save, onCar, onRestart) {
     use: (_, key) => { if (save.useCar(key)) { onCar(); draw(); toast(car.spec.label + ' steht bereit'); } },
     buycar: (_, key) => { if (save.buyCar(key)) { onCar(); draw(); toast(car.spec.label + ' gekauft'); } else poor(SHOP[key].price); },
     sandbox: () => { save.setSandbox(!save.sandbox); onCar(); onRestart(); draw(); toast(save.sandbox ? 'Sandbox an, neue Fahrt ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv', 3500); },
+    buzz: () => { haptics.toggle(); draw(); },
     wipe: () => { save.wipe(); onCar(); onRestart(); draw('parts'); toast('Neues Spiel gestartet'); },
     async copy() {
       const t = text(), s = t.value; let ok = false;
@@ -235,12 +237,12 @@ function initGarage(car, save, onCar, onRestart) {
   const poor = n => toast(`Dafür fehlen noch ${cr(n - save.credits)}. Checkpoints und die Hütte bringen Credits.`, 3500);
   function open() {
     if (garage.open) return;
-    garage.open = true; garage.at = performance.now(); release(); readInput(car);
+    garage.open = true; garage.at = performance.now(); sound.pause('garage', true); release(); readInput(car);
     $('toast').classList.remove('show'); $('garage').hidden = false; draw('parts'); body.scrollTop = 0; $('gClose').focus({ preventScroll: true });
   }
   function close() {
     if (!garage.open) return;
-    garage.open = false; document.activeElement?.blur?.(); $('garage').hidden = true; release(); readInput(car); hud(car);
+    garage.open = false; sound.pause('garage', false); document.activeElement?.blur?.(); $('garage').hidden = true; release(); readInput(car); hud(car);
   }
   // Der Tipp, der die Garage öffnet, darf dort nicht gleich noch einmal als Klick ankommen
   $('garage').addEventListener('click', e => {
@@ -254,7 +256,7 @@ function initGarage(car, save, onCar, onRestart) {
 }
 
 /* ---------- Alles verdrahten ---------- */
-export function initUI({ car, mud, trip, models, save }) {
+export function initUI({ car, mud, trip, models, save, sound, haptics }) {
   // Scrollen, Zoomen, Lupe und Kontextmenü unterbinden. Nur die Schalter behalten ihr touchstart, die Garage darf mit einem Finger scrollen.
   const allowed = (ev, e) => {
     const el = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (!el) return false;
@@ -270,12 +272,12 @@ export function initUI({ car, mud, trip, models, save }) {
   hold($('bPull'), v => { if (v && !touch.winch && !car.winch.anchor) toast('Erst die Winde an einem Anker einhängen'); touch.winch = v; });
   const unhook = () => { if (!car.winch.anchor) return; car.winch.detach(); hud(car); toast('Winde gelöst'); };
   const hook = () => {
-    const had = car.winch.anchor, a = car.winch.cycle(car); hud(car);
+    const had = car.winch.anchor, a = car.winch.cycle(car); hud(car); if (a) haptics.buzz('hook');
     const w = car.winch;
     toast(a ? a.name + ' · lang drücken löst' : had ? 'Winde gelöst' : w.hidden ? w.hidden.name + ' verdeckt: ' + w.hiddenBy.kind + ' im Weg' : 'Kein Anker in Reichweite');
   };
   tapOrHold($('bHook'), 450, hook, unhook);
-  addEventListener('keydown', e => { if (garage.open) return; keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (e.code === 'KeyE' && !e.repeat) hook(); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
+  addEventListener('keydown', e => { if (garage.open) return; keys[e.code] = 1; if (e.code === 'KeyR') doReset(false); if (e.code === 'KeyE' && !e.repeat) hook(); if (e.code === 'KeyM' && !e.repeat) flipSound(); if (/Arrow|Space/.test(e.code)) e.preventDefault(); });
   addEventListener('keyup', e => { keys[e.code] = 0; });
   addEventListener('blur', release);
 
@@ -305,7 +307,7 @@ export function initUI({ car, mud, trip, models, save }) {
     const s = trip.spot; car.place(s.x, s.z, s.yaw); for (const w of car.wheels) w.clog = 0; models[car.key].dirt.fill(0); snapCam(car);
     toast(all ? 'Neu am Start, Schlamm geglättet' : (s.name ? 'Checkpoint ' + s.name : 'Am Start') + '. Lang drücken: ganz von vorn.', 3500);
   }
-  const openGarage = initGarage(car, save, applyCar, () => doReset(true));
+  const openGarage = initGarage(car, save, sound, haptics, applyCar, () => doReset(true));
   /* Hinweis auf die nächste Stufe eines Teils */
   const hint = part => { const n = save.fitted(part) + 1, s = stages(save.car, part)[n]; return s ? n <= save.owned(part) ? `${s.name} liegt in der Garage bereit.` : `${s.name} gibt es in der Garage für ${cr(s.price)}.` : ''; };
   tap($('bGarage'), openGarage);
@@ -317,6 +319,9 @@ export function initUI({ car, mud, trip, models, save }) {
   tap($('bLow'), () => { if (!car.spec.canLow) return toast('Noch kein Kriechgang. ' + hint('low'), 3500); car.low = !car.low; syncUI(); });
   tap($('bTyre'), () => { if (!car.spec.air) return toast('Luft ablassen geht noch nicht. ' + hint('air'), 3500); car.aired ^= 1; syncUI(); toast(car.aired ? 'Luft abgelassen: größere Auflage, sinkt weniger ein' : 'Straßendruck: rollt leichter, sinkt tiefer ein'); });
   tapOrHold($('bReset'), 650, () => doReset(false), () => doReset(true));
+  const showSound = () => { const on = sound.available && !sound.muted, b = $('bSound'); b.querySelector('b').textContent = on ? 'An' : 'Aus'; b.setAttribute('aria-pressed', on); b.classList.toggle('mute', !on); };
+  const flipSound = () => { if (!sound.available) toast('Ton ist in diesem Browser nicht möglich.'); else toast(sound.toggle() ? 'Ton an' : 'Ton aus', 1400); showSound(); };
+  tap($('bSound'), flipSound); showSound();
   if (!document.documentElement.requestFullscreen) $('bFull').hidden = true;
   tap($('bFull'), async () => {
     try {
