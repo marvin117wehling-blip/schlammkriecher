@@ -93,6 +93,13 @@ const LOOPS = {
       knock(d, at + Math.floor(len * 0.93 * RATE), a * 0.6, 0.008, [[f0 * 2.6, 1, 0.022], [f0 * 1.5, 0.7, 0.03]]);
     }
   } },
+  /* Holz und Gurte arbeiten: wenige lange, tiefe Knarzer, jeder schwillt weich an und ab */
+  timber: { sec: 7.3, fill(d) {
+    for (let i = 0; i < 8; i++) {
+      const at = Math.floor((i + rnd(0, 0.35)) / 8 * d.length), N = Math.floor(rnd(0.3, 0.55) * RATE), f0 = rnd(24, 34), a = rnd(0.45, 1), body = rnd(150, 210); let ph = 0;
+      for (let n = 0; n < N; n++) { const t = n / N, env = Math.sin(Math.PI * t) ** 2; ph += 2 * Math.PI * f0 * (1 + 0.5 * Math.sin(Math.PI * t)) / RATE; const s = n / RATE * 2 * Math.PI, rub = (0.5 + 0.5 * Math.sin(ph)) ** 3; d[(at + n) % d.length] += a * env * rub * (Math.sin(body * s) + 0.5 * Math.sin(body * 1.72 * s) + 0.2 * Math.sin(body * 2.6 * s)); }
+    }
+  } },
   /* Untersetzung: Zahneingriff bei 200 Hz mit Seitenbändern der Wellen */
   gear: { sec: 1.5, fill(d) { tones(d, [[300, 1], [288, 0.3], [312, 0.25], [600, 0.3], [900, 0.1]], 12); } },
   /* Windenmotor: brummender Elektromotor bei 100 Hz Grundton */
@@ -127,6 +134,8 @@ const HITS = {
     knock(d, 200, 0.45, 0.0018, [[520, 1, 0.012], [840, 0.4, 0.008]]);
     knock(d, 1150, 1, 0.0022, [[128, 1, 0.045], [265, 0.9, 0.03], [470, 0.55, 0.018], [760, 0.25, 0.01]]);
   } },
+  /* Deichsel setzt um: Kupplungsmaul auf der Kugel, dumpf und kurz, dazu der hohle Ton der Ladung */
+  hitch: { sec: 0.4, fill(d) { knock(d, 0, 1, 0.006, [[96, 1, 0.05], [172, 0.8, 0.045], [288, 0.45, 0.025], [430, 0.15, 0.012]]); knock(d, 700, 0.35, 0.008, [[205, 1, 0.04], [340, 0.4, 0.02]]); } },
   /* Luft ablassen: gedämpftes Zischen, das weich ausläuft */
   hiss: { sec: 0.95, fill(d) { let a = 0, b = 0; for (let n = 0; n < d.length; n++) { const t = n / RATE; a += 0.42 * (rnd(-1, 1) - a); b += 0.06 * (a - b); d[n] = (a - b) * smooth(0, 0.05, t) * Math.exp(-t / 0.32); } } },
   /* Kompressor: ein paar ruhige Kolbenhübe */
@@ -156,6 +165,7 @@ export class Sound {
     this.muted = false; try { this.muted = this.store?.getItem(KEY) === 'aus'; } catch (_) { /* dann eben mit Ton */ }
     this.holds = new Set(); this.touched = false; this.timer = 0; this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
     this.rev = this.load = this.coast = this.clock = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.tight = this.flex = this.twist = 0;
+    this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false;
     this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(4);   // letzter Stand der Schalter und Federn
   }
   get available() { return !this.broken; }
@@ -236,6 +246,8 @@ export class Sound {
     const kg = gain(0, bus), ks = loop('pebble', Math.random(), filter('lowpass', 520, 0.6, kg));
     // Winde: Elektromotor und Sperrklinke, das Klicken klingt unter Last straffer
     const wg = gain(0, bus), wf = filter('lowpass', 380, 0.8, wg), ws = loop('emotor', 0, wf), cg = gain(0, bus), cf = filter('bandpass', 850, 1.6, cg), cs = loop('ratchet', 0, cf);
+    // Holzanhänger: Knarzen der Ladung, sehr leise
+    const tw = gain(0, bus), ti = loop('timber', Math.random(), filter('lowpass', 520, 0.6, tw));
     // Feste Regler für Einzelgeräusche, end = ab wann wieder frei
     this.shots = []; for (let n = 0; n < SHOTS; n++) this.shots.push({ g: gain(0, bus), end: 0 });
 
@@ -246,6 +258,7 @@ export class Sound {
       suck: knob(ug.gain, 0.004, 0.12), suckRate: knob(us.playbackRate, 0.01, 0.15),
       roll: knob(rg.gain, 0.003, 0.1), rollF: knob(rf.frequency, 4, 0.12), rollF2: knob(rf2.frequency, 4, 0.12), pebble: knob(kg.gain, 0.003, 0.1), pebbleRate: knob(ks.playbackRate, 0.01, 0.15),
       rub: knob(bg.gain, 0.004, 0.04), motor: knob(wg.gain, 0.003, 0.05), motorRate: knob(ws.playbackRate, 0.004, 0.12), motorCut: knob(wf.frequency, 6),
+      timber: knob(tw.gain, 0.003, 0.15), timberRate: knob(ti.playbackRate, 0.01, 0.2),
       click: knob(cg.gain, 0.004, 0.03), clickRate: knob(cs.playbackRate, 0.01, 0.05), clickF: knob(cf.frequency, 8)
     };
     this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
@@ -260,7 +273,7 @@ export class Sound {
   mix(car, dt, hit, rub, t, bump = 0) {
     // Totmann: bleibt die Spielschleife stehen, blendet der Ton von selbst aus statt zu dröhnen
     if (t - this.beat > 0.25) { this.beat = t; const g = this.guard.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1, t, 0.03); g.setTargetAtTime(0, t + 0.9, 0.08); }
-    this.motor(car, dt, t); this.ground(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.levers(car, t);
+    this.motor(car, dt, t); this.ground(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.towed(car, dt, t); this.levers(car, t);
   }
 
   /* --- Motor: Drehzahl folgt Rädern und Gas mit Schwungmasse, Last drückt sie, öffnet Ansaugung und Auspuff und macht den Klang rauer.
@@ -335,6 +348,19 @@ export class Sound {
     // Knarzen: erst wenn das Fahrwerk deutlich verschränkt ist und sich dabei weiter verdreht
     const turn = Math.abs(twist - this.twist); this.twist = twist; this.flex = turn > 0.2 ? 0 : this.flex * (1 - ease(dt, 1.5)) + turn;
     if (Math.abs(twist) > 0.12 && this.flex > 0.1 && this.creakT <= 0) { this.creakT = 1.4 + rnd(0, 1.2); this.shot('creak', 0.2 + 0.35 * smooth(0.12, 0.4, Math.abs(twist)), rnd(0.8, 1.1), t); this.flex = 0; }
+  }
+
+  /* --- Holzanhänger: Ladung knarzt, wenn sich das Gespann verwindet oder knickt, die Deichsel klopft, wenn Zug in Schub umschlägt --- */
+  towed(car, dt, t) {
+    const k = this.k, o = car.trailer; this.knockT -= dt;
+    if (!o.on) { this.towing = false; this.wood = 0; k.timber.set(0, t); return; }
+    const jump = Math.abs(o.pull - this.tow), work = (Math.abs(o.twist - this.towTwist) + 0.4 * Math.abs(o.bend - this.towBend)) / dt, fresh = !this.towing || work > 6 || o.age < 0.7;   // nach Reset oder Ankuppeln nichts melden
+    this.tow += (o.pull - this.tow) * ease(dt, 0.09); this.towTwist = o.twist; this.towBend = o.bend; this.towing = true;
+    if (fresh) { this.tow = o.pull; return; }
+    const heavy = clamp(o.mass / 720, 0.4, 1), want = smooth(0.06, 0.5, work) * smooth(0.01, 0.25, Math.abs(o.speed));
+    this.wood += (want - this.wood) * ease(dt, want > this.wood ? 0.12 : 0.6);
+    k.timber.set(this.wood < 0.02 ? 0 : 0.3 * this.wood * heavy, t); k.timberRate.set(1.12 - 0.22 * heavy + 0.08 * this.wood, t);
+    if (jump > 700 && this.knockT <= 0) { this.knockT = 1.1; this.shot('hitch', 0.1 + 0.28 * smooth(700, 4000, jump), 1.12 - 0.2 * heavy + rnd(-0.04, 0.04), t); }
   }
 
   /* --- Schalter: hört auf den Zustand des Autos, die Knöpfe selbst wissen nichts vom Ton. Umbau in der Garage klackt nicht --- */

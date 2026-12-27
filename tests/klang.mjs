@@ -80,10 +80,10 @@ function measure(d) {
 }
 
 /* ---------- Fahrt mit Ton ---------- */
-async function studio(key, z, { off = 0, low = false, drive = key === 'fourby' ? 1 : 0, solo = null, anchors = [] } = {}) {
+async function studio(key, z, { off = 0, low = false, drive = key === 'fourby' ? 1 : 0, solo = null, anchors = [], cargo = 'none' } = {}) {
   const s = new Sound(null, RenderAudio), on = {}; s.listen({ addEventListener: (n, f) => { on[n] = f; } }); on.pointerup(); await wait(1);
-  const car = new Vehicle(new MudField(T.MUD_TILES), T.trackObstacles(), anchors); car.setCar(key); car.place(T.pathX(z) + off, z, T.pathYaw(z)); car.low = low; car.drive = drive; s.note(car);
-  if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
+  const car = new Vehicle(new MudField(T.MUD_TILES), T.trackObstacles(), anchors); car.setCar(key); car.place(T.pathX(z) + off, z, T.pathYaw(z)); car.low = low; car.drive = drive; car.hitch(cargo); s.note(car);
+  if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click', 'timber'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
   const names = new Map(Object.entries(s.buf).map(([k, b]) => [b, k])), c = s.ctx;
   const run = (sec, gas = 0, each) => {
     const N = Math.round(sec * FPS), out = new Float32Array(N * FRAME); c.driving = true;
@@ -115,9 +115,10 @@ console.log('Fahrszenen: Summe am Ausgang');
 const seen = {};
 {
   const SCENES = [['Standgas', 'starter', 20, 4, 0, {}], ['Fester Weg', 'starter', 22, 6, 0.6, {}], ['Wiese', 'starter', 0, 5, 0.6, { off: 5 }], ['Wurzelhang', 'fourby', 135, 8, 0.5, { low: true }],
-    ['Durchdrehen im Matsch', 'starter', 51, 6, 1, {}], ['Hohlweg', 'fourby', 244, 8, 0.6, { low: true }], ['Verschränkung', 'fourby', 312, 12, 0.6, { low: true, drive: 2 }]];
+    ['Durchdrehen im Matsch', 'starter', 51, 6, 1, {}], ['Hohlweg', 'fourby', 244, 8, 0.6, { low: true }], ['Verschränkung', 'fourby', 312, 12, 0.6, { low: true, drive: 2 }],
+    ['Anhänger, fester Weg', 'starter', 22, 6, 0.6, { cargo: 'heavy' }], ['Anhänger, Wurzelhang', 'fourby', 135, 8, 0.5, { low: true, cargo: 'light' }], ['Anhänger, Verschränkung', 'fourby', 308, 12, 0.6, { low: true, drive: 2, cargo: 'heavy' }]];
   for (const [name, key, z, sec, gas, opt] of SCENES) {
-    const q = await studio(key, z, opt); q.run(0.5); q.heard(); const n0 = q.c.nodes, s0 = q.c.sources; let mud = 0; const m = measure(q.run(sec, gas, () => { mud = Math.max(mud, Math.min(q.v('grind'), q.v('squelch'))); })), h = q.heard(), n = Object.values(h).reduce((a, b) => a + b, 0); seen[name] = { ...m, h, mud };
+    const q = await studio(key, z, opt); q.run(0.5); q.heard(); const n0 = q.c.nodes, s0 = q.c.sources; let mud = 0, wood = 0; const m = measure(q.run(sec, gas, () => { mud = Math.max(mud, Math.min(q.v('grind'), q.v('squelch'))); wood = Math.max(wood, q.v('timber')); })), h = q.heard(), n = Object.values(h).reduce((a, b) => a + b, 0); seen[name] = { ...m, h, mud, wood };
     check(m.nan === 0 && m.peak < 0.8 && q.c.drive < 1, name + ': sauber, nichts kappt', `Spitze ${m.peak.toFixed(2)}, Begrenzer-Eingang ${q.c.drive.toFixed(2)} von 1, ${m.rms.toFixed(1)} dB, über 1 kHz ${m.high.toFixed(1)} dB, über 3 kHz ${m.high3.toFixed(1)} dB, ${list(h)}`);
     check(q.c.hard === 0 && q.c.bad === 0, name + ': jeder Regler geglättet', `${q.c.sets} weiche Schritte, ${q.c.hard} harte`);
     check(q.c.nodes - n0 === n && q.c.sources - s0 === n && n <= sec * 2.5, name + ': neue Knoten nur für Einzelgeräusche', `${n} in ${sec} s`);
@@ -161,6 +162,16 @@ console.log('Winde');
   car.input.winch = 1; const d = q.run(3), m = measure(d); const want = q.s.reel / 0.06 / 8; check(m.nan === 0 && q.v('motor') > 0 && Math.abs(q.v('clickRate') - want) < 0.05, 'Ratsche läuft mit dem Seil', `${q.s.reel.toFixed(2)} m/s, ${(q.v('clickRate') * 8).toFixed(1)} Klicks/s`); check(m.high < -13, 'Winde ohne scharfe Höhen', `über 1 kHz ${m.high.toFixed(1)} dB, Pegel ${m.rms.toFixed(1)} dB`);
   const w = { anchor: a, armed: true, blocked: null, reel: 0.3, load: 0 }, fake = { winch: w, input: { winch: 1 }, winchSpec: car.winchSpec }, go = () => { for (let n = 0; n < 60; n++) q.s.reeling(fake, 1 / 60, q.c.currentTime); return q.v('motorRate'); }, free = go(); w.load = 1; const full = go();
   check(full < free * 0.85 && full > free * 0.6, 'E-Motor sackt unter Last ab', `${(free * 100).toFixed(0)} → ${(full * 100).toFixed(0)} Hz`);
+}
+
+console.log('Holzanhänger');
+{
+  const road = seen['Anhänger, fester Weg'], plain = seen['Fester Weg'], bent = seen['Anhänger, Verschränkung'], all = [road, seen['Anhänger, Wurzelhang'], bent];
+  check(Object.entries(seen).every(([k, o]) => k.startsWith('Anhänger') || (o.wood === 0 && !o.h.hitch)), 'ohne Anhänger ist davon nichts zu hören');
+  check(road.high < -27 && road.high3 < -48 && road.spike < 0.08 && Math.abs(road.rms - plain.rms) < 1.5 && (road.h.hitch || 0) <= 2, 'fester Weg bleibt mit Anhänger genauso dumpf', `über 1 kHz ${road.high.toFixed(1)} dB, über 3 kHz ${road.high3.toFixed(1)} dB, größte Spitze ${road.spike.toFixed(3)}, ${road.wood.toFixed(2)} Knarzen`);
+  check(bent.wood > 0.05 && all.every(o => o.wood < 0.32 && (o.h.hitch || 0) <= 8), 'Ladung knarzt bei Verwindung, die Deichsel klopft nur gelegentlich', all.map(o => `${o.wood.toFixed(2)} / ${o.h.hitch || 0}×`).join(', '));
+  const solo = await studio('fourby', 308, { low: true, drive: 2, cargo: 'heavy', solo: ['timber'] }); solo.s.shot = () => {}; const m = measure(solo.run(12, 0.6)); check(m.peak > 0.005 && m.high < -22 && m.spike < 0.03, 'Knarzen allein: tief und weich', `${m.rms.toFixed(1)} dB, über 1 kHz ${m.high.toFixed(1)} dB, größte Spitze ${m.spike.toFixed(3)}`);
+  const q = await studio('fourby', 22, { cargo: 'heavy' }); q.run(2, 0.5); q.heard(); q.car.place(T.pathX(136), 136, T.pathYaw(136)); q.run(0.2); q.car.hitch('light'); q.run(0.2); q.car.hitch('none'); q.run(0.3); check(!q.heard().hitch && q.v('timber') === 0, 'Reset, Ladungswechsel und Abkuppeln klopfen nicht');
 }
 
 console.log('Dauerlauf');
