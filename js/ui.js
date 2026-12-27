@@ -80,18 +80,35 @@ function initCamGestures() {
   releasers.push(() => { id = null; });
 }
 export function snapCam(car) { cam.yaw = car.yaw(); cam.off = 0; cam.x = NaN; }
-let camSide = 2.9;
+/* Seitlicher Versatz: erste Wahl schräg hinten links (beide linken Räder und die Spur sind sichtbar), in engen Passagen schmaler */
+const SIDES = [2.9, 2.1, 0.5, -1.5];
+let camSide = 2.9, camNear = 1, sideNow = 0, freeT = 0;
+/* Um so viel muss die Kamera (x, y, z) steigen, damit ihr Blick auf das Ziel nicht durch Gelände läuft */
+function groundLift(x, y, z, tx, ty, tz) {
+  let up = hardHeight(x, z) + 0.7 - y;
+  for (let n = 3; n < 10; n++) { const s = n / 10, g = hardHeight(tx + (x - tx) * s, tz + (z - tz) * s) + 0.2; up = Math.max(up, (g - ty) / s + ty - y); }
+  return Math.max(0, up);
+}
+/* Freier Blick vom Platz mit Versatz side: kein Stamm im Weg oder dicht vor der Linse, Platz nicht oben auf der Böschung */
+function viewFree(car, side, dist, fx, fz, h) {
+  const p = car.p, x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side;
+  return hardHeight(x, z) < p[1] && !blocker(car.obst, x, p[1] + h, z, p[0], p[1] + 0.5, p[2], 0.55, null) && groundLift(x, p[1] + h, z, p[0], p[1] + 0.2, p[2]) < 0.6;
+}
 export function moveCam(camera, car, dt) {
   const y = car.yaw(); let d = y - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); cam.yaw += d * (1 - Math.exp(-dt * 1.7));
-  const a = cam.yaw + cam.off, dist = innerWidth > innerHeight ? 5.0 : 7.2, fx = Math.sin(a), fz = Math.cos(a), p = car.p;
-  // schräg hinten, leicht links versetzt: beide linken Räder und die Spur sind sichtbar
-  // Steht ein Stamm zwischen Kamera und Auto, rückt sie sanft in die eben gefahrene Spur
-  const view = s => blocker(car.obst, p[0] - fx * dist + fz * s, p[1] + 1.3, p[2] - fz * dist - fx * s, p[0], p[1] + 0.5, p[2], 0.3, null);
-  camSide += ((view(2.9) ? (view(0.4) ? 1.5 : 0.4) : 2.9) - camSide) * (Number.isNaN(cam.x) ? 1 : 1 - Math.exp(-dt * 2.5));
-  const side = camSide, h = 1.3 + cam.pitch * 5;
-  let x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side, yy = p[1] + h;
-  yy = Math.max(yy, hardHeight(x, z) + 0.7);
-  const snap = Number.isNaN(cam.x), k = snap ? 1 : 1 - Math.exp(-dt * 3.2), kt = snap ? 1 : 1 - Math.exp(-dt * 7);
+  const a = cam.yaw + cam.off, far = innerWidth > innerHeight ? 5.0 : 7.2, fx = Math.sin(a), fz = Math.cos(a), p = car.p, snap = Number.isNaN(cam.x);
+  // Nach innen rückt die Kamera sofort, nach außen erst, wenn dort eine Weile frei ist – sonst pendelt sie von Stamm zu Stamm
+  const h0 = 1.3 + cam.pitch * 5; let n = 0; while (n < SIDES.length && !viewFree(car, SIDES[n], far, fx, fz, h0)) n++;
+  const shut = n === SIDES.length;
+  if (shut) n = 2;                                                          // alles verstellt: dicht und hoch hinter das Auto
+  freeT = n < sideNow ? freeT + dt : 0;
+  if (n > sideNow || freeT > 0.9 || snap) { sideNow = n; freeT = 0; }
+  const tight = shut ? 1 : sideNow > 0 ? 0.45 : 0, ks = snap ? 1 : 1 - Math.exp(-dt * 2.5);
+  camSide += (SIDES[sideNow] - camSide) * ks; camNear += (1 - 0.14 * tight - camNear) * ks;
+  const dist = far * camNear, side = camSide, x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side;
+  let yy = p[1] + h0 + (1 - camNear) * 14;                                 // näher heran heißt auch höher: Blick von oben in die Rillen
+  yy += Math.min(3, groundLift(x, yy, z, p[0], p[1] + 0.2, p[2]));
+  const k = snap ? 1 : 1 - Math.exp(-dt * 3.2), kt = snap ? 1 : 1 - Math.exp(-dt * 7);
   if (snap) { cam.x = x; cam.y = yy; cam.z = z; }
   cam.x += (x - cam.x) * k; cam.y += (yy - cam.y) * k; cam.z += (z - cam.z) * k;
   cam.y = Math.max(cam.y, hardHeight(cam.x, cam.z) + 0.45);
