@@ -41,7 +41,7 @@ function plan() {
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
     let d = 99; for (let b = 0; b <= 4; b++) for (let a = 0; a <= 4; a++) d = Math.min(d, beyond(X0 + (i + a / 4) * C, Z0 + (j + b / 4) * C));
     const cx = X0 + (i + 0.5) * C, cz = Z0 + (j + 0.5) * C, pit = map.tiles.some(([tx, tz]) => Math.abs(MUD_X0 + (tx + 0.5) * C / 2 - cx) < C * 0.8 && Math.abs(MUD_Z0 + (tz + 0.5) * C / 2 - cz) < C * 0.8);
-    steps[j * NX + i] = pit || d < 6.5 ? S : d < 30 ? S * 2 : S * 4;
+    steps[j * NX + i] = pit || d < 3 ? S : d < 30 ? S * 2 : S * 4;
   }
 }
 export function chunks() {

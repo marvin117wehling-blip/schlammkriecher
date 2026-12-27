@@ -18,7 +18,8 @@
      scenery, trees(), scatter()                  Standorte von Wald, Felsen und Bewuchs (null = Vorgabe in forest.js)
      birchBark                                    weiße Birkenrinde statt der allgemeinen Rinde
      decks, places                                nur Taiga: Bohlenwege und Standorte der Bauten
-     biome                                        Himmel, Licht, Nebel, Sichtweite
+     biome                                        Himmel, Licht, Nebel, Sichtweite (far; optional view = je Qualitätsstufe kürzer)
+     coarse                                       ab diesem Abstand (m) zeichnen Boden und Schlamm weniger Dreiecke, fehlt = nie
      zone                                         Breite der Abschnitte in x zum Ausblenden (Infinity = nur entlang z)
      pay                                          Auszahlung (config.js)
      load()                                       optional: liefert alles Schwere erst bei der ersten Wahl
@@ -44,11 +45,11 @@ const forst = {
     light: { sky: 0xb9c6cf, ground: 0x7d674d, power: 1.8, sun: 0xffe3c4, sunPower: 3.0 }, bake: { floor: [0.09, 0.066, 0.042], trees: [0.03, 0.034, 0.02], count: 90 }, leaf: [1, 1, 1] }
 };
 const taiga = {
-  key: 'taiga', name: 'Taiga & Furt', info: 'Furt, Torfmoor, Knüppeldamm und Felsanstieg mit zwei Gabelungen', goalName: 'Holzdepot', arrived: 'Am Taiga-Holzdepot angekommen.', intro: 'Durch die Furt und das Moor zum Holzdepot. Nimm dir Zeit.', length: LENGTH, hard: true, pay: PAY_TAIGA, load: build, zone: 40, birchBark: true,
+  key: 'taiga', name: 'Taiga & Furt', info: 'Furt, Torfmoor, Knüppeldamm und Felsanstieg mit zwei Gabelungen', goalName: 'Holzdepot', arrived: 'Am Taiga-Holzdepot angekommen.', intro: 'Durch die Furt und das Moor zum Holzdepot. Nimm dir Zeit.', length: LENGTH, hard: true, pay: PAY_TAIGA, load: build, zone: 40, coarse: 26, birchBark: true,
   /* Torf: fast schwarz und satt nass, wo er gepresst ist, trocken deutlich heller und matt. Oben am Fels gewöhnlicher Lehm. */
   tone: p => p.tz >= 47 || p.tz < 30 ? null : PEAT,
   /* Kühler, leicht diesiger Himmel, weite Sicht */
-  biome: { horizon: 0xa9b3b5, zenith: 0x6c7f8c, glow: 0xd9d2bd, sun: [0.6, 0.5, 0.62], fog: [0.0118, 0.0135, 0.0175], far: 150, dome: 138, env: 0.62,
+  biome: { horizon: 0xa9b3b5, zenith: 0x6c7f8c, glow: 0xd9d2bd, sun: [0.6, 0.5, 0.62], fog: [0.0118, 0.0135, 0.0175], far: 150, view: [150, 128, 100], dome: 138, env: 0.62,
     light: { sky: 0xbfd0da, ground: 0x6f6a58, power: 1.75, sun: 0xfff0dc, sunPower: 2.7 }, bake: { floor: [0.075, 0.075, 0.055], trees: [0.03, 0.038, 0.03], count: 54 }, leaf: [1.12, 1.1, 1.02] }
 };
 export const MAPS = { forst, taiga };

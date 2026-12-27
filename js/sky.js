@@ -75,6 +75,8 @@ export function createSky(THREE, scene, renderer, tex, biome) {
     glossy(m, k) { m.envMap = env.texture; m.envMapIntensity = k; shiny.push(m); return m; },
     /* Nach einem verlorenen WebGL-Kontext ist die gebackene Umgebung leer */
     rebake() { env.dispose(); env = bake(); scene.environment = env.texture; for (const m of shiny) m.envMap = env.texture; },
+    /* Kuppel auf die Sichtweite der Stufe verkleinern, damit sie die Kamera nicht abschneidet */
+    resize(far) { sky.scale.setScalar(Math.min(1, (far - 8) / biome.dome)); },
     setLevel(level) {
       scene.fog.density = biome.fog[level];                    // niedrige Stufe: dichterer Dunst, dafür darf die Kamera früher abschneiden
       const { size, span, cast } = SHADOW[level], s = sun.shadow, h = span / 2;

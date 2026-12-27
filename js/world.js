@@ -57,13 +57,15 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
   const look = LOOKS[map.key], scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, 2, 0.1, map.biome.far);
   const t0 = performance.now(), sky = createSky(THREE, scene, renderer, tex, map.biome), boot = { textures: tex.ms, sky: performance.now() - t0 }, t1 = performance.now();
   const obstacles = map.obstacles(), ground = createGround(THREE, tex, sky.glossy), mats = sceneryMaterials(THREE, tex);
-  const land = addTerrain(scene, mud, ground, look), pits = addMud(scene, mud, ground, look), wood = [], forest = createForest(THREE, scene, mats, wood);
+  const far = map.coarse ? createCoarse(map.coarse) : null;
+  const land = addTerrain(scene, mud, ground, look, far), pits = addMud(scene, mud, ground, look, far), wood = [], forest = createForest(THREE, scene, mats, wood);
   const river = addWater(scene, ground); addBumps(scene, mats, wood); look.landmarks(THREE, scene, mats, wood);
   const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors)); addAnchors(scene, anchors, mats, wood);
   const models = { starter: makeCar(THREE, scene, 'starter', tex, sky.glossy), fourby: makeCar(THREE, scene, 'fourby', tex, sky.glossy) }, effects = createEffects(THREE, scene, map.water.length > 0), trailer = makeTrailer(THREE, scene, tex, sky.glossy, mats);
   /* Stufe 0 hoch, 1 mittel, 2 niedrig. Wird nur beim Wechsel gerufen, danach übersetzt Three.js die betroffenen Shader neu. */
   function setLevel(level) {
-    const cast = sky.setLevel(level), low = level > 1;
+    const cast = sky.setLevel(level), low = level > 1, { view } = map.biome; if (view) { camera.far = view[level]; camera.updateProjectionMatrix(); sky.resize(view[level]); }
+    if (far) far.setLevel(level);
     renderer.shadowMap.type = low ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     for (const m of wood) m.castShadow = cast > 0;
     land.setLevel(low); for (const m of land.meshes) m.castShadow = cast > 1;
@@ -80,13 +82,36 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
     for (const p of mud.tiles) drop(p.wetMap); for (const g of forest.shapes) drop(g); sky.dispose(); renderer.renderLists.dispose();
   }
   setLevel(0); boot.scene = performance.now() - t1;
-  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, trailer, effects, river, tex, boot, setLevel, dispose, shade: makeContact(THREE, scene, tex), rope: makeRope(scene, camera) };
+  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, trailer, effects, river, tex, boot, setLevel, dispose, trim: p => { if (far) far.update(p); }, shade: makeContact(THREE, scene, tex), rope: makeRope(scene, camera) };
+}
+
+/* ---------- Weniger Dreiecke in der Ferne: dieselben Punkte, aber nur jeder zweite oder vierte wird verbunden ----------
+   Entlang der Ränder füllen flache Fächer den Unterschied zur feinen Kante, dadurch klafft nie ein Spalt zum Nachbarstück. */
+function coarseIndex(NX, NZ, k) {
+  const idx = [], W = NX + 1, at = (i, j) => j * W + i;
+  for (let j = 0; j < NZ; j += k) for (let i = 0; i < NX; i += k) { const a = at(i, j), b = at(i, j + k), c = at(i + k, j), d = at(i + k, j + k); idx.push(a, b, c, c, b, d); }
+  const fan = (n, f) => { for (let s = 0; s < n; s += k) for (let e = 1; e < k; e++) { const a = f(s), b = f(s + e), c = f(s + e + 1); idx.push(a, b, c, c, b, a); } };
+  fan(NX, i => at(i, 0)); fan(NX, i => at(i, NZ)); fan(NZ, j => at(0, j)); fan(NZ, j => at(NX, j)); return new THREE.BufferAttribute(new Uint16Array(idx), 1);
+}
+function createCoarse(from) {
+  const list = [], shared = new Map(); let last = NaN, lastZ = 0, near = from;
+  return {
+    add(geo, x, z, r, NX, NZ) {
+      const key = NX + '×' + NZ; if (!shared.has(key)) shared.set(key, [coarseIndex(NX, NZ, 2), coarseIndex(NX, NZ, 4)]);
+      list.push({ geo, x, z, r, index: [geo.index, ...shared.get(key)] });
+    },
+    setLevel(level) { near = from * [1, 0.75, 0.45][level]; last = NaN; },
+    update(p) {
+      if (Math.abs(p[0] - last) < 2 && Math.abs(p[2] - lastZ) < 2) return; last = p[0]; lastZ = p[2];
+      for (const o of list) { const d = Math.max(0, Math.hypot(o.x - p[0], o.z - p[2]) - o.r); o.geo.setIndex(o.index[d < near ? 0 : d < near * 2.6 ? 1 : 2]); }
+    }
+  };
 }
 
 /* ---------- Gelände: Streifen quer zum Weg, einzeln ausblendbar.
    Unter den Schlammkacheln abgesenkt, dort zeichnet MudPatch. ---------- */
 /* Ein Stück ist { x, z, nx, nz, step }: Ecke, Anzahl der Quadrate und ihre Kantenlänge */
-function addTerrain(scene, mud, ground, { chunks, groundColor, seam }) {
+function addTerrain(scene, mud, ground, { chunks, groundColor, seam }, far) {
   const c = [0, 0, 0, 0], c2 = [0, 0, 0, 0], meshes = [], mats = [ground.ground({}), ground.ground({ plain: true })], grids = new Map(), e = CELL, n = 0.1, { groundHeight } = map;
   const indexOf = (NX, NZ) => {                              // gleiche Stücke teilen sich die Dreiecksliste
     const key = NX + '×' + NZ; if (grids.has(key)) return grids.get(key);
@@ -112,7 +137,7 @@ function addTerrain(scene, mud, ground, { chunks, groundColor, seam }) {
     }
     const g = new THREE.BufferGeometry();
     for (const [name, d, size] of [['position', pos, 3], ['normal', nor, 3], ['color', col, 3], ['splat', splat, 1]]) g.setAttribute(name, new THREE.BufferAttribute(d, size));
-    g.setIndex(indexOf(NX, NZ));
+    g.setIndex(indexOf(NX, NZ)); if (far && S < 2) far.add(g, xs + NX * S / 2, zs + NZ * S / 2, Math.hypot(NX, NZ) * S / 2, NX, NZ);
     const mesh = new THREE.Mesh(g, mats[0]); mesh.receiveShadow = true; scene.add(mesh); meshes.push(mesh);
   }
   return { meshes, setLevel(low) { for (const m of meshes) m.material = mats[low ? 1 : 0]; } };
@@ -147,7 +172,7 @@ function addWater(scene, ground) {
 }
 
 /* ---------- Schlamm-Mesh: Höhen, Farben und Nässekarte schreibt refreshPatch() in mudpatch.js ---------- */
-function addMud(scene, mud, ground, { groundColor }) {
+function addMud(scene, mud, ground, { groundColor }, far) {
   const V = N + 1, c = [0, 0, 0, 0], q0 = [0, 0, 0, 0], sum = [0, 0, 0, 0], pits = [];
   for (const p of mud.tiles) {
     const g = new THREE.BufferGeometry(), pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2), splat = new Float32Array(V * V), idx = new Uint16Array(N * N * 6), widx = [];
@@ -173,6 +198,7 @@ function addMud(scene, mud, ground, { groundColor }) {
     for (const [n, a, s] of [['position', pos, 3], ['normal', new Float32Array(V * V * 3), 3], ['color', new Float32Array(V * V * 4), 4]]) g.setAttribute(n, new THREE.BufferAttribute(a, s).setUsage(THREE.DynamicDrawUsage));
     const cell = new THREE.BufferAttribute(uv, 2); g.setAttribute('uv', cell); g.setAttribute('splat', new THREE.BufferAttribute(splat, 1)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     const wet = p.wetMap = new THREE.DataTexture(p.wet, N, N, THREE.RGBAFormat); wet.magFilter = wet.minFilter = THREE.LinearFilter; wet.generateMipmaps = false; wet.colorSpace = THREE.NoColorSpace; wet.needsUpdate = true;
+    if (far) far.add(g, p.x0 + N * CELL / 2, p.z0 + N * CELL / 2, N * CELL * 0.7, N, N);
     p.mesh = new THREE.Mesh(g); p.mesh.receiveShadow = true; scene.add(p.mesh);
     // feste Hülle, damit entfernte Kacheln nicht gezeichnet werden (Höhen ändern sich nur um Dezimeter). Am Hang zählt der Höhenunterschied mit.
     let lo = 1e9, hi = -1e9; for (const h of p.hard) { if (h < lo) lo = h; if (h > hi) hi = h; }

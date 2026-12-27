@@ -136,14 +136,14 @@ export function createForest(THREE, scene, mats, cast) {
   const { hardHeight, groundHeight, scenery } = map, WX = map.zone;
   const m = new THREE.Matrix4(), col = new THREE.Color(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), zones = new Map();
   /* Abschnitte: 40 m entlang z. Breite Karten teilen zusätzlich in x (map.zone), sonst liegt die Mitte dort immer beim Auto. */
-  const key = o => `${Math.floor(o.x / WX)}|${Math.floor(o.z / ZONE)}`;
+  const key = o => `${Math.floor(o.x / WX)}|${Math.floor(o.z / ZONE)}`, wide = o => `${Math.floor(o.x / WX / 2)}|${Math.floor(o.z / ZONE / 2)}`;
   const zone = o => { const k = key(o); if (!zones.has(k)) zones.set(k, { mid: (Math.floor(o.z / ZONE) + 0.5) * ZONE, midX: WX < 1e6 ? (Math.floor(o.x / WX) + 0.5) * WX : null, swap: [], plants: [] }); return zones.get(k); };
   const stand = o => m.compose(P.set(o.x, hardHeight(o.x, o.z) + (o.dy || o.lift || 0), o.z), Q.setFromAxisAngle(UP, o.yaw), S.setScalar(o.s));
   const make = (geo, mat, items, { shadow = false, casts = false, place = stand, tint } = {}) => {
     const im = new THREE.InstancedMesh(geo, mat, items.length); items.forEach((o, i) => { im.setMatrixAt(i, place(o)); if (tint) col.setRGB(...tint(o)); else col.setScalar(o.tint || 1); im.setColorAt(i, col); });
     im.receiveShadow = shadow; im.computeBoundingSphere(); scene.add(im); if (casts) cast.push(im); return im;
   };
-  const split = items => { const by = new Map(); for (const o of items) { const k = key(o); if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by.values()]; };
+  const split = (items, by_ = key) => { const by = new Map(); for (const o of items) { const k = by_(o); if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by.values()]; };
   const leafy = f => { const b = new Build(); f(b); return b.geo(); };
 
   /* Kronen tragen ihre Schattenrauten hinten in derselben Geometrie. Beim Zeichnen der Schattenkarte wird nur der Ausschnitt umgestellt:
@@ -166,7 +166,9 @@ export function createForest(THREE, scene, mats, cast) {
   const tone = { pine: rgb(STEM.pine.hex), spruce: rgb(STEM.spruce.hex), birch: rgb(STEM.birch.hex) }, bark = o => tone[o.kind].map(v => v * o.tint);
   const WHITE = rgb(0xc9c7bd), stemAt = o => { const k = STEM[o.kind]; return m.compose(P.set(o.x, hardHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.yaw), S.set(o.s * k.r / 0.2, (o.s * k.h + o.lift) / 9, o.s * k.r / 0.2)); };
   const crowns = {}; for (const k in STEM) crowns[k] = [leafyCrown(b => CROWNS[k](b, true)), leafyCrown(b => CROWNS[k](b, false))];
-  for (const part of split((map.trees || trees)())) {
+  // Auf breiten Karten stehen die Bäume abseits der Wege in viermal so großen Abschnitten: sie wechseln ihre Form nie, das spart Zeichenaufrufe
+  const stock = (map.trees || trees)(), parts = WX < 1e6 ? [...split(stock.filter(o => o.near)), ...split(stock.filter(o => !o.near), wide)] : split(stock);
+  for (const part of parts) {
     const Z = zone(part[0]), near = part.filter(o => o.near), far = part.filter(o => !o.near);
     // Karten mit eigener Birkenrinde (mats.birch) bekommen für die Birken einen zweiten Satz Stämme
     for (const [mat, own] of mats.birch ? [[mats.bark, o => o.kind !== 'birch'], [mats.birch, o => o.kind === 'birch']] : [[mats.bark, () => true]]) {

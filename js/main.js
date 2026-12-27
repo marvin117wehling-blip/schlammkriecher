@@ -46,7 +46,7 @@ function advance(dt) {
   if (n === 16) acc = 0;
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
-  world.effects.step(car, dt); world.river.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.sky.update(centre(), world.camera); world.forest.update(car.p); world.rope(car, dt); showGas(car.input.gas);
+  world.effects.step(car, dt); world.river.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.sky.update(centre(), world.camera); world.forest.update(car.p); world.trim(car.p); world.rope(car, dt); showGas(car.input.gas);
   const hit = car.hit, rub = car.rub, bump = car.bump; car.hit = car.rub = car.bump = 0;   // Aufprall, Schleifen, Durchschlag seit dem letzten Bild
   sound.update(car, dt, hit, rub, bump); if (hit > 0.6) haptics.buzz('hit');
   if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save, haptics); }
@@ -74,7 +74,7 @@ function build(key) {
 async function warm() {
   resize(); snapCam(car); hud(car); acc = 0;
   for (const p of mud.tiles) refreshPatch(mud, p);
-  moveCam(world.camera, car, 0); drawCar(world, car, 0); world.sky.update(centre(), world.camera); world.forest.update(car.p);
+  moveCam(world.camera, car, 0); drawCar(world, car, 0); world.sky.update(centre(), world.camera); world.forest.update(car.p); world.trim(car.p);
   const t = performance.now();
   if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([renderer.compileAsync(world.scene, world.camera).catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
   else renderer.compile(world.scene, world.camera);
