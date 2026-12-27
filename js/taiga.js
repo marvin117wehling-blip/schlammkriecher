@@ -12,7 +12,7 @@
 import { clamp, lerp, smooth, FLOOR } from './config.js';
 
 const hash = (a, b, k = 0) => { const s = Math.sin(a * 12.9898 + b * 78.233 + k * 37.719) * 43758.5453; return s - Math.floor(s); };
-export const LENGTH = 700;                                   // m Hauptlinie, gerundet (tests/taiga.mjs prüft das)
+export const LENGTH = 720;                                   // m Hauptlinie, gerundet (tests/taiga.mjs prüft das)
 const OFFROAD = 5, REACH = 13;                               // so weit darf das Auto neben den Korridor, so weit rechnet near() genau
 
 /* ---------- Wegenetz ---------- */
@@ -86,8 +86,8 @@ const MOOR = [314.1, 374.5], DAM = { z0: 418, z1: 455, half: 2.1 };
 export const TUSSOCKS = [[322, -4.6, 2.6], [331.5, 4.8, 2.8], [336, -5.2, 2.6], [345, 5.4, 2.7], [351, -4.4, 2.9], [358.5, 5, 2.6], [366, -4.8, 2.8]];
 const TROUGHS = [[327, 2.6], [341, 2.8], [355.5, 3]];
 function moorPit(u, z) {
-  let d = 0.4 + 0.05 * Math.sin(u * 0.7 + z * 0.31) + 0.03 * Math.sin(z * 0.9 - u * 0.4);
-  for (let n = 0; n < TROUGHS.length; n++) { const [c, w] = TROUGHS[n]; d += 0.2 * Math.exp(-(((z - c - 0.25 * u) / w) ** 2)); }
+  let d = 0.44 + 0.05 * Math.sin(u * 0.7 + z * 0.31) + 0.03 * Math.sin(z * 0.9 - u * 0.4);
+  for (let n = 0; n < TROUGHS.length; n++) { const [c, w] = TROUGHS[n]; d += 0.26 * Math.exp(-(((z - c - 0.25 * u) / w) ** 2)); }
   for (let n = 0; n < TUSSOCKS.length; n++) { const [c, o, r] = TUSSOCKS[n], a = z - c, b = u - o, q = a * a + b * b; if (q < r * r) d -= 0.3 * (1 - smooth(0.35, 1, Math.sqrt(q) / r)); }
   return Math.max(0.06, d) * (1 - smooth(7.6, 9.7, Math.abs(u))) * smooth(MOOR[0], 318.4, z) * (1 - smooth(370, MOOR[1], z));
 }
@@ -194,7 +194,7 @@ const GRIP = [1, 0.88, 0.8, 1.04];
 /* ---------- Fahrtverlauf ---------- */
 const CP_AT = [
   ['Furt', [-4.9, 57], 'Links die flache Bohlenspur, geradeaus die tiefe Furt.'],
-  ['Flussufer', [-3.5, 175], 'Drüben. Weiter durch den Birkenwald.'],
+  ['Flussufer', [5, 196], 'Drüben. Weiter durch den Birkenwald.'],
   ['Moor', [-1.5, 262], 'Geradeaus das Moor mit Ankern für die Winde, rechts der längere Hangweg.'],
   ['Knüppeldamm', [DAM_X, 411.5], 'Langsam über die Bohlen, der Sumpf daneben ist tief.'],
   ['Steilhang', [11, 480], 'Low und Sperre. Rillen ruhig ausfahren.'],
@@ -341,7 +341,7 @@ export function build() {
       out.grass.push(item(x, z, lerp(0.5, 0.95, smooth(2.3, 5, d)) * (0.7 + 0.5 * rnd())));
     }
     // Wollgras auf den Bulten und am Moorrand, Schilf am Fluss
-    for (const [c, u, r] of TUSSOCKS) for (let k = 0; k < 9; k++) { const a = rnd() * 6.283, q = r * 0.5 * Math.sqrt(rnd()); out.grass.push(item(MOOR_X + u + Math.cos(a) * q, c + Math.sin(a) * q, 0.8 + 0.4 * rnd())); }
+    for (const [c, u, r] of TUSSOCKS) for (let k = 0; k < 9; k++) { const a = rnd() * 6.283, q = r * 0.5 * Math.sqrt(rnd()), o = item(MOOR_X + u + Math.cos(a) * q, c + Math.sin(a) * q, 0.8 + 0.4 * rnd()); if (pitDepth(o.x, o.z) < 0.34) out.grass.push(o); }
     for (let k = 0; k < 520; k++) { const x = lerp(-60, 90, rnd()), e = rnd() < 0.5 ? -1 : 1, z = riverZ(x) + e * (10.6 + 2.6 * rnd()); if (near(x, z).d < 3.4) continue; out.grass.push(item(x, z, 1 + 0.7 * rnd())); }
     return out;
   }

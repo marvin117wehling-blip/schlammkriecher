@@ -126,21 +126,21 @@ function createSpray(THREE, scene) {
   const N = SPRAY_MAX, pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), size = new Float32Array(N), alpha = new Float32Array(N), base = new Float32Array(N), grow = new Float32Array(N), left = new Float32Array(N), span = new Float32Array(N);
   const geo = new THREE.BufferGeometry(), attr = (name, a, n) => { const b = new THREE.BufferAttribute(a, n).setUsage(THREE.DynamicDrawUsage); geo.setAttribute(name, b); return b; };
   const aPos = attr('position', pos, 3), aSize = attr('size', size, 1), aAlpha = attr('alpha', alpha, 1);
-  const mat = new THREE.ShaderMaterial({ uniforms: { px: { value: 300 }, color: { value: new THREE.Color(0xb9c2c2) } }, vertexShader: SMOKE_VERT, fragmentShader: SMOKE_FRAG, transparent: true, depthWrite: false });
+  const mat = new THREE.ShaderMaterial({ uniforms: { px: { value: 300 }, color: { value: new THREE.Color(0xd3dcdc) } }, vertexShader: SMOKE_VERT, fragmentShader: SMOKE_FRAG, transparent: true, depthWrite: false });
   const cloud = new THREE.Points(geo, mat); cloud.frustumCulled = false; cloud.visible = false; cloud.renderOrder = 3; geo.setDrawRange(0, 0); scene.add(cloud);
   cloud.onBeforeRender = renderer => { mat.uniforms.px.value = renderer.domElement.height / 2; };
   let n = 0, debt = 0;
   function emit(car, w, power, R, W) {
     const i = n++, k = i * 3, mist = Math.random() < 0.3, dir = Math.sign(car.speed) || 1, front = Math.random() < 0.6 ? dir : -dir, side = (w.left ? 1 : -1) * (W * 0.5 + 0.05), along = front * R * (0.5 + 0.5 * Math.random()), out = (w.left ? 1 : -1) * (0.3 + 0.9 * Math.random()) * (0.4 + power * 0.35);
     pos[k] = w.wx + w.fx * along + w.fz * side; pos[k + 1] = map.waterLevel(w.wx, w.wz) + 0.02; pos[k + 2] = w.wz + w.fz * along - w.fx * side;
-    vel[k] = car.v[0] * 0.55 + w.fz * out + w.fx * front * 0.4 * power * Math.random(); vel[k + 1] = (0.5 + power * (0.35 + 0.5 * Math.random())) * (mist ? 0.55 : 1); vel[k + 2] = car.v[2] * 0.55 - w.fx * out + w.fz * front * 0.4 * power * Math.random();
-    span[i] = left[i] = mist ? 0.7 : 1.3; size[i] = mist ? 0.16 : 0.028 + 0.05 * Math.random() ** 2; grow[i] = mist ? 0.75 : 0; base[i] = mist ? 0.13 + 0.05 * Math.min(1, power / 3) : 0.55 + 0.35 * Math.random(); alpha[i] = base[i];
+    vel[k] = car.v[0] * 0.55 + w.fz * out + w.fx * front * 0.4 * power * Math.random(); vel[k + 1] = (0.7 + power * (0.4 + 0.6 * Math.random())) * (mist ? 0.55 : 1); vel[k + 2] = car.v[2] * 0.55 - w.fx * out + w.fz * front * 0.4 * power * Math.random();
+    span[i] = left[i] = mist ? 0.7 : 1.3; size[i] = mist ? 0.2 : 0.04 + 0.07 * Math.random() ** 2; grow[i] = mist ? 0.9 : 0; base[i] = mist ? 0.17 + 0.07 * Math.min(1, power / 3) : 0.55 + 0.35 * Math.random(); alpha[i] = base[i];
   }
   function feed(car, wheels, dt, share, R, W) {
     for (let a = 0; a < wheels.length; a++) {
       const w = wheels[a]; if (!(w.wade > 0.04)) continue;
       const power = Math.min(4, Math.abs(car.speed) * 0.8 + Math.abs(w.vs || 0) * 0.45) * Math.min(1, w.wade * 5); if (power < 0.15) continue;
-      debt = Math.min(8, debt + power * 15 * share * dt); while (debt >= 1) { debt--; if (n < N * share) emit(car, w, power, R, W); }
+      debt = Math.min(8, debt + power * 30 * share * dt); while (debt >= 1) { debt--; if (n < N * share) emit(car, w, power, R, W); }
     }
   }
   return {

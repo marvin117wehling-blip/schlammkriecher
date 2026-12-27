@@ -88,7 +88,7 @@ if (vDepth < 0.004) discard;
 vec2 q = vGround - drift * time; float n0 = texture2D(cloud, q * 0.043).r, n1 = texture2D(cloud, q.yx * 0.11 + 0.37).r; float ph = n0 * 9.0, amp = 0.35 + 0.9 * n1;
 vec2 rip = (wave(q, vec2(1.3, 2.1), 1.5, 0.016, ph) + wave(q, vec2(-2.9, 1.7), 1.9, 0.011, ph * 1.7) + wave(q, vec2(4.7, 3.9), 2.6, 0.006, -ph) + wave(q, vec2(-5.3, 7.1), 3.3, 0.0035, ph * 2.3)) * amp;
 vec2 off = vGround - wake.xy; float r = length(off) + 1e-3, ring = wake.z * exp(-r * 0.42) * smoothstep(0.6, 1.8, r); rip += off / r * ring * 0.34 * cos(r * 5.2 - time * 7.0);
-float clear = exp(-vDepth * 3.6), foam = clamp(ring * 1.3 * smoothstep(0.55, 0.95, n1 + 0.25 * sin(r * 5.2 - time * 7.0)), 0.0, 0.5) + 0.16 * (1.0 - smoothstep(0.0, 0.05, vDepth)) * n1;
+float clear = exp(-vDepth * 3.6), foam = clamp(ring * 0.9 * smoothstep(0.55, 0.95, n1 + 0.25 * sin(r * 5.2 - time * 7.0)), 0.0, 0.26) + 0.16 * (1.0 - smoothstep(0.0, 0.05, vDepth)) * n1;
 diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(0.105, 0.095, 0.066), clear * 0.8), vec3(0.62, 0.65, 0.63), foam);
 diffuseColor.a = mix(0.94, 0.3, clear) * smoothstep(0.0, 0.035, vDepth) + foam * 0.3;
 `;
@@ -128,7 +128,7 @@ export function createGround(THREE, tex, glossy) {
   const flow = { time: { value: 0 }, wake: { value: new THREE.Vector4(0, 0, 0, 0) }, drift: { value: new THREE.Vector2(0, 0) } };
   function river(plain) {
     if (plain) return new THREE.MeshLambertMaterial({ color: 0x4d5553, vertexColors: true, transparent: true, depthWrite: false });
-    const m = glossy(new THREE.MeshStandardMaterial({ color: 0x1b1f19, roughness: 0.07, metalness: 0, transparent: true, depthWrite: false }), 0.72);
+    const m = glossy(new THREE.MeshStandardMaterial({ color: 0x1b1f19, roughness: 0.07, metalness: 0, transparent: true, depthWrite: false }), 0.58);
     m.onBeforeCompile = s => {
       Object.assign(s.uniforms, flow, { cloud: { value: tex.cloud.detail } });
       s.vertexShader = patch(s.vertexShader, [['#include <common>', '#include <common>\nattribute float depth; varying float vDepth; varying vec2 vGround;'], ['#include <begin_vertex>', '#include <begin_vertex>\nvDepth = depth; vGround = position.xz;']]);
