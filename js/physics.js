@@ -4,7 +4,7 @@
    ===================================================================== */
 import { TUNE, CARS, WINCH, LOW_RATIO, G, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
-import { hardHeight, edgeL, edgeR, Z_MIN, Z_MAX, OFFROAD, START } from './track.js';
+import { hardHeight, groundHeight, edgeL, edgeR, Z_MIN, Z_MAX, OFFROAD, START } from './track.js';
 
 /* Erstes Hindernis (stehender Zylinder { x, z, r, top }), das die Strecke P0 → P1 schneidet, sonst null.
    margin = zusätzlicher Abstand, skip = eigener Anker am Seilende */
@@ -19,12 +19,22 @@ export function blocker(obst, x0, y0, z0, x1, y1, z1, margin, skip) {
   return null;
 }
 
+/* Läuft die Gerade P0 → P1 durch Gelände (Böschung, Hangkante)? Tastet die Höhenfunktion alle 0,4 m ab.
+   tol = so tief darf sie eintauchen (Seil schleift über eine weiche Kante), an den Enden zählt der letzte halbe Meter nicht. */
+const BANK = { kind: 'Böschung', anchor: null };
+export function groundBlock(x0, y0, z0, x1, y1, z1, tol) {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, d = Math.hypot(dx, dz);
+  for (let l = 0.5; l < d - 0.5; l += 0.4) { const t = l / d; if (groundHeight(x0 + dx * t, z0 + dz * t) > y0 + dy * t + tol) return BANK; }
+  return null;
+}
+const ROPE_SCAN = 0.08, ROPE_PULL = 0.2;                     // m – beim Einhängen strenger als unter Zug, sonst flattert die Sperre
+
 /* ---------- Seilwinde: das Seil kann nur ziehen, nie drücken ----------
    Anker kommen als Liste { name, x, y, z } von außen (siehe createAnchors in world.js).
    len = abgewickelte Seillänge, dist = Abstand Abschlepppunkt → Anker.
    len > dist: Seil hängt durch. len < dist: Seil ist gedehnt und zieht.
-   Verdeckte Anker lassen sich nicht einhängen (hidden/hiddenBy). Gerät beim Ziehen etwas
-   ins Seil (blocked), stoppt die Winde, bis der Weg wieder frei ist. */
+   Verdeckte Anker lassen sich nicht einhängen (hidden/hiddenBy). Verdeckt heißt:
+   Stamm, Fels oder Böschung dazwischen. Gerät beim Ziehen etwas ins Seil (blocked), stoppt die Winde, bis der Weg wieder frei ist. */
 export class Winch {
   constructor() {
     this.x = 0; this.y = 0; this.z = 0;                      // Abschlepppunkt in der Welt
@@ -33,12 +43,12 @@ export class Winch {
   setAnchors(list) { this.anchors = list; this.tried = new Uint8Array(list.length); this.detach(); }
   /* Trennt sofort und vollständig. Ein noch gehaltener Knopf zieht erst nach erneutem Drücken. */
   detach() {
-    this.anchor = null; this.next = null; this.hidden = null; this.hiddenBy = null; this.blocked = null; this.tried.fill(0);
+    this.anchor = null; this.next = null; this.hidden = null; this.hiddenBy = null; this.blocked = null; this.bank = null; this.probe = 0; this.tried.fill(0);
     this.tension = 0; this.load = 0; this.power = 0; this.len = 0; this.dist = 0;
     this.armed = false; this.used = false; this.lost = false; this.atEnd = false;
   }
   attach(car, a) {
-    this.tension = 0; this.load = 0; this.power = 0; this.blocked = null;
+    this.tension = 0; this.load = 0; this.power = 0; this.blocked = null; this.bank = null; this.probe = 0;
     this.armed = !car.input.winch; this.used = false; this.lost = false; this.atEnd = false;
     this.anchor = a; this.tried[this.anchors.indexOf(a)] = 1;
     this.locate(car); this.dist = this.distTo(a); this.len = this.dist + 0.08;
@@ -62,7 +72,7 @@ export class Winch {
       const cos = ((a.x - this.x) * fx + (a.z - this.z) * fz) / d;
       const score = d * (2 - cos) + (cos > 0.35 ? 0 : 100) + (d < 5 ? 20 : 0);   // sehr nahe Anker bringen kaum Weg
       if (score >= best && score >= bestHidden) continue;
-      const o = blocker(car.obst, this.x, this.y, this.z, a.x, a.y, a.z, 0.1, a);
+      const o = blocker(car.obst, this.x, this.y, this.z, a.x, a.y, a.z, 0.1, a) || groundBlock(this.x, this.y, this.z, a.x, a.y, a.z, ROPE_SCAN);
       if (o) { if (score < bestHidden) { bestHidden = score; this.hidden = a; this.hiddenBy = o; } }
       else if (score < best) { best = score; this.next = a; }
     }
@@ -85,7 +95,8 @@ export class Winch {
     const held = car.input.winch > 0;
     if (!held) { this.armed = true; this.atEnd = false; }
     else if (this.armed && d < WINCH.minDist) { this.armed = false; this.atEnd = true; }
-    this.blocked = blocker(car.obst, this.x, this.y, this.z, a.x, a.y, a.z, 0.02, a);
+    if (--this.probe <= 0) { this.probe = 8; this.bank = groundBlock(this.x, this.y, this.z, a.x, a.y, a.z, ROPE_PULL); }   // Gelände 30-mal je Sekunde
+    this.blocked = blocker(car.obst, this.x, this.y, this.z, a.x, a.y, a.z, 0.02, a) || this.bank;
     const pulling = held && this.armed && !this.blocked;
     this.power = clamp(this.power + (pulling ? dt / WINCH.rampUp : -dt / WINCH.rampDown), 0, 1);
 
