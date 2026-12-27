@@ -51,17 +51,18 @@ console.log('Blick der Verfolgerkamera');
   };
   const bushes = [...T.SCENERY.bush.map(o => ({ x: o.x, z: o.z, r: 0.45 * o.s, top: T.hardHeight(o.x, o.z) + 0.8 * o.s, kind: 'Strauch' })), ...plants.fern.map(o => ({ x: o.x, z: o.z, r: 0.35 * o.s, top: T.hardHeight(o.x, o.z) + 0.4 * o.s, kind: 'Farn' }))];
   const mud = new MudField(T.MUD_TILES), car = new Vehicle(mud, obst, anchors); car.setCar('fourby');
-  for (const [name, line, a, b] of [['ganzer Weg', way, 2, T.GOAL.z], ['Senke', T.pathX, 60, 123], ['Hohlweg, Rillen', T.pathX, 237, 278], ['Hohlweg, Mittelsteg', crest, 237, 278], ['Steilstück', T.pathX, 308, 338], ['Kammlinie', crest, 308, 338]]) {
+  for (const cargo of ['none', 'heavy']) for (const [name, line, a, b] of [['ganzer Weg', way, 2, T.GOAL.z], ['Senke', T.pathX, 60, 123], ['Hohlweg, Rillen', T.pathX, 237, 278], ['Hohlweg, Mittelsteg', crest, 237, 278], ['Steilstück', T.pathX, 308, 338], ['Kammlinie', crest, 308, 338]]) {
+    car.hitch(cargo);
     let rays = 0, leaves = 0, brush = 0, lens = 99; const where = new Set();
     for (let z = a; z < b; z += 0.5) {
       car.place(line(z), z, T.pathYaw(z)); snapCam(car); moveCam(eye, car, 0); const C = [cam.x, cam.y, cam.z], trees = grid.get(Math.floor(z / 8)) || [];
       for (const t of trees) if (Math.hypot(t.x - C[0], t.z - C[2]) < 5) for (let i = 0; i < t.W.length; i += 3) lens = Math.min(lens, Math.hypot(t.W[i] - C[0], t.W[i + 1] - C[1], t.W[i + 2] - C[2]));
       const w = car.wheels, ahead = [line(z + 8), T.hardHeight(line(z + 8), z + 8) + 0.3, z + 8];   // Ziele: Dach, Vorderräder, Spur 8 m voraus
-      for (const q of [[car.p[0], car.p[1] + 0.9, car.p[2]], ...[0, 1].map(i => { const m = car.m, x = w[i].ax, y = w[i].ay - w[i].len, k = w[i].az; return [car.p[0] + m[0] * x + m[1] * y + m[2] * k, car.p[1] + m[3] * x + m[4] * y + m[5] * k, car.p[2] + m[6] * x + m[7] * y + m[8] * k]; }), ahead]) {
+      for (const q of [[car.p[0], car.p[1] + 0.9, car.p[2]], ...[0, 1].map(i => { const m = car.m, x = w[i].ax, y = w[i].ay - w[i].len, k = w[i].az; return [car.p[0] + m[0] * x + m[1] * y + m[2] * k, car.p[1] + m[3] * x + m[4] * y + m[5] * k, car.p[2] + m[6] * x + m[7] * y + m[8] * k]; }), ahead, ...(car.trailer.on ? [[car.trailer.p[0], car.trailer.p[1] + 0.4, car.trailer.p[2]]] : [])]) {
         const d = [q[0] - C[0], q[1] - C[1], q[2] - C[2]]; rays++; if (trees.some(t => cut(t.W, C, d))) { leaves++; where.add(Math.round(z)); } if (blocker(bushes, ...C, ...q, 0, null)) { brush++; where.add(Math.round(z)); }
       }
     }
-    check(leaves === 0 && brush / rays < 0.01 && lens > 0.8, name, `${rays} Blicke, durch Zweige ${leaves}, durch Sträucher ${brush}, nächstes Blatt ${lens > 90 ? 'über 5' : lens.toFixed(1)} m vor der Linse${where.size ? ', bei z = ' + [...where].join(' ') : ''}`);
+    check(leaves === 0 && brush / rays < 0.01 && lens > 0.8, name + (cargo === 'none' ? '' : ' mit Anhänger'), `${rays} Blicke, durch Zweige ${leaves}, durch Sträucher ${brush}, nächstes Blatt ${lens > 90 ? 'über 5' : lens.toFixed(1)} m vor der Linse${where.size ? ', bei z = ' + [...where].join(' ') : ''}`);
   }
 }
 

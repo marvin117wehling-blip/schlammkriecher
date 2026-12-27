@@ -1,7 +1,7 @@
 /* =====================================================================
    Touch-Steuerung, Kamera, HUD, Reset, Garage
    ===================================================================== */
-import { SHOP, CAR_PARTS, SHARED_PARTS, PART_NAMES, PAY, buildSpec, clamp } from './config.js';
+import { SHOP, CAR_PARTS, SHARED_PARTS, PART_NAMES, PAY, CARGO, buildSpec, clamp } from './config.js';
 import { hardHeight, CHECKPOINTS } from './track.js';
 import { stages } from './progress.js';
 import { blocker } from './physics.js';
@@ -81,10 +81,13 @@ function initCamGestures() {
   for (const n of UP) v.addEventListener(n, e => { if (e.pointerId === id) id = null; });
   releasers.push(() => { id = null; });
 }
-export function snapCam(car) { cam.yaw = car.yaw(); cam.off = 0; cam.x = NaN; }
+export function snapCam(car) { cam.yaw = car.yaw(); cam.off = 0; cam.x = NaN; hang = car.trailer.on ? 1 : 0; }
 /* Seitlicher Versatz: erste Wahl schräg hinten links (beide linken Räder und die Spur sind sichtbar), in engen Passagen schmaler */
 const SIDES = [2.9, 2.1, 0.5, -1.5];
 let camSide = 2.9, camNear = 1, sideNow = 0, freeT = 0;
+/* 0 = Leerfahrt, 1 = Anhänger dran: Kamera weiter hinten, etwas höher und mittiger, Blick auf Heck und Deichsel statt vor das Auto */
+const HANG = { far: 2.7, up: 0.7, back: 2.1, side: 0.35, top: 4 };
+let hang = 0;
 /* Um so viel muss die Kamera (x, y, z) steigen, damit ihr Blick auf das Ziel nicht durch Gelände läuft */
 function groundLift(x, y, z, tx, ty, tz) {
   let up = hardHeight(x, z) + 0.7 - y;
@@ -98,23 +101,27 @@ function viewFree(car, side, dist, fx, fz, h) {
 }
 export function moveCam(camera, car, dt) {
   const y = car.yaw(); let d = y - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); cam.yaw += d * (1 - Math.exp(-dt * 1.7));
-  const a = cam.yaw + cam.off, far = innerWidth > innerHeight ? 5.0 : 7.2, fx = Math.sin(a), fz = Math.cos(a), p = car.p, snap = Number.isNaN(cam.x);
+  const to = car.trailer.on ? 1 : 0; hang = Math.abs(to - hang) < 0.001 ? to : hang + (to - hang) * (1 - Math.exp(-dt * 1.5));
+  const a = cam.yaw + cam.off, far = (innerWidth > innerHeight ? 5.0 : 7.2) + HANG.far * hang, fx = Math.sin(a), fz = Math.cos(a), p = car.p, mid = 1 - HANG.side * hang, snap = Number.isNaN(cam.x);
   // Nach innen rückt die Kamera sofort, nach außen erst, wenn dort eine Weile frei ist – sonst pendelt sie von Stamm zu Stamm
-  const h0 = 1.3 + cam.pitch * 5; let n = 0; while (n < SIDES.length && !viewFree(car, SIDES[n], far, fx, fz, h0)) n++;
+  const h0 = 1.3 + HANG.up * hang + cam.pitch * 5; let n = 0; while (n < SIDES.length && !viewFree(car, SIDES[n] * mid, far, fx, fz, h0)) n++;
   const shut = n === SIDES.length;
   if (shut) n = 2;                                                          // alles verstellt: dicht und hoch hinter das Auto
   freeT = n < sideNow ? freeT + dt : 0;
   if (n > sideNow || freeT > 0.9 || snap) { sideNow = n; freeT = 0; }
   const tight = shut ? 1 : sideNow > 0 ? 0.45 : 0, ks = snap ? 1 : 1 - Math.exp(-dt * 2.5);
-  camSide += (SIDES[sideNow] - camSide) * ks; camNear += (1 - 0.14 * tight - camNear) * ks;
-  const dist = far * camNear, side = camSide, x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side;
-  let yy = p[1] + h0 + (1 - camNear) * 14;                                 // näher heran heißt auch höher: Blick von oben in die Rillen
+  camSide += (SIDES[sideNow] * mid - camSide) * ks; camNear += (1 - 0.14 * tight - camNear) * ks;
+  const dist = far * (camNear + (1 - camNear) * 0.8 * hang), side = camSide, x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side;
+  let yy = p[1] + h0 + (1 - camNear) * (14 - 5 * hang);                                 // näher heran heißt auch höher: Blick von oben in die Rillen
+  if (hang > 0) yy -= Math.max(0, yy - hardHeight(x, z) - HANG.top) * hang;   // bergauf liegt der Boden weiter hinten tiefer: nicht in die Zweige steigen
   yy += Math.min(3, groundLift(x, yy, z, p[0], p[1] + 0.2, p[2]));
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.2), kt = snap ? 1 : 1 - Math.exp(-dt * 7);
   if (snap) { cam.x = x; cam.y = yy; cam.z = z; }
   cam.x += (x - cam.x) * k; cam.y += (yy - cam.y) * k; cam.z += (z - cam.z) * k;
   cam.y = Math.max(cam.y, hardHeight(cam.x, cam.z) + 0.45);
-  cam.tx += (p[0] + fx * 0.5 - cam.tx) * kt; cam.ty += (p[1] - 0.12 - cam.ty) * kt; cam.tz += (p[2] + fz * 0.5 - cam.tz) * kt;
+  const aim = 0.5 - (HANG.back + (1 - camNear) * 13) * hang;                 // Blick von oben: noch weiter nach hinten, damit die Anhängerräder im Bild bleiben
+  const sag = car.trailer.on && aim < 0 ? (car.trailer.p[1] - p[1]) * Math.min(1, -aim / 2.6) : 0;   // am Hang mit dem Anhänger tiefer oder höher zielen
+  cam.tx += (p[0] + fx * aim - cam.tx) * kt; cam.ty += (p[1] - 0.12 + sag - cam.ty) * kt; cam.tz += (p[2] + fz * aim - cam.tz) * kt;
   camera.position.set(cam.x, cam.y, cam.z); camera.lookAt(cam.tx, cam.ty, cam.tz);
 }
 
@@ -138,8 +145,9 @@ export function hud(car) {
   $('sinkB').style.background = car.sink > car.spec.clear ? 'var(--bad)' : 'var(--amber)';
   $('slipV').textContent = Math.round(car.slip * 100) + ' %'; $('slipB').style.transform = `scaleX(${car.slip})`; $('slipB').style.background = car.slip > 0.6 ? 'var(--bad)' : 'var(--amber)';
   winchHud(car);
+  const t = car.trailer; $('haul').hidden = !t.on; if (t.on) $('haulTxt').textContent = CARGO[t.key].label + (free ? '' : ` · +${CARGO[t.key].bonus} Cr`);
   const clog = Math.max(...car.wheels.map(w => w.clog));
-  $('note').textContent = car.winch.blocked ? 'Seil blockiert: ' + car.winch.blocked.kind : car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : clog > 0.55 && car.spec.tread < 1 ? 'Reifenprofil zugeschmiert' : '';
+  $('note').textContent = car.winch.blocked ? 'Seil blockiert: ' + car.winch.blocked.kind : car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : t.snag ? 'Anhänger streift: ' + t.snag.kind : Math.abs(t.bend) > 0.8 ? 'Anhänger steht quer' : clog > 0.55 && car.spec.tread < 1 ? 'Reifenprofil zugeschmiert' : '';
 }
 
 let wasBlocked = false;
@@ -161,17 +169,19 @@ const cr = n => n.toLocaleString('de-DE') + ' Cr';
 export function checkTrip(trip, car, save, haptics) {
   const e = trip.update(car.p[0], car.p[2]); if (!e) return;
   haptics.buzz(e === 'goal' ? 'goal' : 'checkpoint');
-  const got = save.reach(trip.cp + 1, e === 'goal'); showCredits(save);
+  const wood = car.trailer.key, bonus = CARGO[wood].bonus, got = save.reach(trip.cp + 1, e === 'goal', wood); showCredits(save);
   if (e === 'goal') {
-    $('earned').textContent = save.sandbox ? 'Sandbox: ohne Verdienst.' : `+${cr(save.earned)} auf dieser Fahrt, davon ${cr(PAY.goal)} Zielprämie. Kontostand ${cr(save.credits)}.`;
+    $('earned').textContent = save.sandbox ? 'Sandbox: ohne Verdienst.' : `+${cr(save.earned)} auf dieser Fahrt, davon ${cr(PAY.goal)} Zielprämie${bonus ? ` und ${cr(bonus)} für ${CARGO[wood].label}` : ''}. Kontostand ${cr(save.credits)}.`;
     $('arrive').hidden = false;
   } else toast(`Checkpoint ${e.name}${got ? ' · +' + cr(got) : ''}. ${e.tip}`, 5000);
 }
-const showCredits = save => { $('bGarage').querySelector('b').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); };
+let free = false;                                            // Sandbox: kein Verdienst, also auch kein Bonus in der Anzeige
+const showCredits = save => { free = save.sandbox; $('bGarage').querySelector('b').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); };
 
 /* ---------- Garage: ruhige Vollbild-Ansicht, die Fahrt steht solange still ----------
    onCar() baut die gewählten Teile ins Auto ein, onRestart() beginnt eine neue Fahrt am Start,
-   onWash() wäscht den Matsch ab (nur Optik) und meldet, ob es etwas zu waschen gab. */
+   onWash() wäscht den Matsch ab (nur Optik) und meldet, ob es etwas zu waschen gab.
+   Die Ladung gilt ab dem Start: Wechseln beginnt eine neue Fahrt, Abkuppeln geht jederzeit ohne Neustart. */
 const garage = { open: false, at: 0, view: 'parts' };
 export const inGarage = () => garage.open;
 function initGarage(car, save, sound, haptics, onCar, onRestart, onWash) {
@@ -189,8 +199,16 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash) {
     return `<section class="card car${cur ? ' in' : ''}"><div class="stage"><p><b>${s.label}</b>${c.info}<br>${Math.round(s.clear * 100)} cm Bodenfreiheit, ${stages(key, 'tyre')[fit.tyre].name}</p>${
       cur ? btn('in car ' + key, 'Aktuell', '', 'in', true) : slot ? btn('use car ' + key, 'Einsteigen') : btn('buycar car ' + key, 'Kaufen', cr(c.price), price(c.price))}</div></section>`;
   }
+  /* Markiert ist, was wirklich am Auto hängt. Nach dem Abkuppeln bleibt die gewählte Ladung für den nächsten Start gemerkt. */
+  function cargoPart() {
+    const t = car.trailer, off = !t.on && save.cargo !== 'none', f = save.loadout();
+    const one = key => { const c = CARGO[key], cur = key === t.key && !(off && key === 'none'), sub = [c.mass ? `+${cr(c.bonus)} · ${c.mass} kg` : 'ohne Anhänger', off && key === save.cargo ? 'wieder ankuppeln' : c.logs ? c.logs + ' Stämme' : 'kein Bonus']; return btn('cargo cargo ' + key, c.label, sub.join('<br>'), cur ? 'in' : '', cur); };
+    const tip = off ? 'Abgekuppelt: auf dieser Fahrt gibt es keinen Holz-Bonus.' : save.car === 'starter' && !f.drive && !f.tyre ? 'Tipp: Holz schwer schafft der Starter eher mit Allrad oder groben Reifen.' : 'Den Bonus gibt es an der Forsthütte, wenn der Anhänger noch dranhängt.';
+    return `<h3>Ladung</h3><div class="haul" role="group" aria-label="Ladung">${Object.keys(CARGO).map(one).join('')}</div><div class="more">${t.on ? btn('drop', 'Abkuppeln') : ''}<p class="text">${tip} Wechseln startet eine neue Fahrt.</p></div>`;
+  }
   const VIEWS = {
-    parts: () => `<h3>Fahrzeuge</h3><div class="grid">${Object.keys(SHOP).map(carCard).join('')}</div>
+    parts: () => `${cargoPart()}
+      <h3>Fahrzeuge</h3><div class="grid">${Object.keys(SHOP).map(carCard).join('')}</div>
       <div class="more">${btn('wash', 'Auto waschen')}</div>
       <h3>Teile für: ${car.spec.label}</h3><div class="grid">${CAR_PARTS.map(partCard).join('')}</div>
       <h3>Für alle Fahrzeuge</h3><div class="grid">${SHARED_PARTS.map(partCard).join('')}</div>
@@ -218,6 +236,12 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash) {
     buy: (part, n) => { const s = stages(save.car, part)[n]; if (save.buy(part, +n)) { onCar(); draw(); toast(s.name + ' gekauft und eingebaut'); } else poor(s.price); },
     use: (_, key) => { if (save.useCar(key)) { onCar(); draw(); toast(car.spec.label + ' steht bereit'); } },
     buycar: (_, key) => { if (save.buyCar(key)) { onCar(); draw(); toast(car.spec.label + ' gekauft'); } else poor(SHOP[key].price); },
+    cargo: (_, key) => {
+      const same = key === 'none' && !car.trailer.on; if (!save.setCargo(key)) return;
+      if (!same) { release(); onRestart(); readInput(car); } draw();
+      toast(same ? 'Ohne Anhänger unterwegs' : key === 'none' ? 'Leerfahrt, neu am Start' : CARGO[key].label + ' angekuppelt, neu am Start');
+    },
+    drop: () => { car.hitch('none'); release(); readInput(car); draw(); toast('Anhänger abgekuppelt. Der Holz-Bonus entfällt für diese Fahrt.', 3500); },
     sandbox: () => { save.setSandbox(!save.sandbox); onCar(); onRestart(); draw(); toast(save.sandbox ? 'Sandbox an, neue Fahrt ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv', 3500); },
     buzz: () => { haptics.toggle(); draw(); },
     wash: () => toast(onWash() ? 'Auto gewaschen' : 'Das Auto ist schon sauber'),
@@ -259,7 +283,7 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash) {
 }
 
 /* ---------- Alles verdrahten ---------- */
-export function initUI({ car, mud, trip, models, save, sound, haptics }) {
+export function initUI({ car, mud, trip, models, trailer, save, sound, haptics }) {
   // Scrollen, Zoomen, Lupe und Kontextmenü unterbinden. Nur die Schalter behalten ihr touchstart, die Garage darf mit einem Finger scrollen.
   const allowed = (ev, e) => {
     const el = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (!el) return false;
@@ -296,7 +320,7 @@ export function initUI({ car, mud, trip, models, save, sound, haptics }) {
     models[car.key].setTyre(s.tread);
   }
   /* Baut die Teile aus der Garage ein. Neu dazugekommene Technik ist gleich eingeschaltet. */
-  const wash = () => { for (const k in models) models[k].dirt.wash(); for (const w of car.wheels) w.clog = 0; };
+  const wash = () => { for (const k in models) models[k].dirt.wash(); trailer.dirt.wash(); for (const w of car.wheels) w.clog = 0; };
   function applyCar() {
     const old = car.spec, fresh = save.car !== car.key;
     if (fresh) wash();
@@ -309,10 +333,10 @@ export function initUI({ car, mud, trip, models, save, sound, haptics }) {
   function doReset(all) {
     if (all) { mud.reset(); trip.reset(); save.newRun(); }
     $('arrive').hidden = true;
-    const s = trip.spot; car.place(s.x, s.z, s.yaw); for (const w of car.wheels) w.clog = 0; if (all || !s.name) wash(); snapCam(car);   // am Start steht das Auto wieder sauber da, am Checkpoint bleibt es schmutzig
+    const s = trip.spot; car.place(s.x, s.z, s.yaw); if (all) car.hitch(save.cargo); for (const w of car.wheels) w.clog = 0; if (all || !s.name) wash(); snapCam(car);   // am Start steht das Auto wieder sauber da, am Checkpoint bleibt es schmutzig
     toast(all ? 'Neu am Start, Schlamm geglättet' : (s.name ? 'Checkpoint ' + s.name : 'Am Start') + '. Lang drücken: ganz von vorn.', 3500);
   }
-  const openGarage = initGarage(car, save, sound, haptics, applyCar, () => doReset(true), () => { const dirty = !models[car.key].dirt.clean; for (const k in models) models[k].dirt.wash(); return dirty; });
+  const openGarage = initGarage(car, save, sound, haptics, applyCar, () => doReset(true), () => { const dirty = !models[car.key].dirt.clean || car.trailer.on && !trailer.dirt.clean; for (const k in models) models[k].dirt.wash(); trailer.dirt.wash(); return dirty; });
   /* Hinweis auf die nächste Stufe eines Teils */
   const hint = part => { const n = save.fitted(part) + 1, s = stages(save.car, part)[n]; return s ? n <= save.owned(part) ? `${s.name} liegt in der Garage bereit.` : `${s.name} gibt es in der Garage für ${cr(s.price)}.` : ''; };
   tap($('bGarage'), openGarage);
@@ -341,5 +365,5 @@ export function initUI({ car, mud, trip, models, save, sound, haptics }) {
   tap($('toGarage'), openGarage);
   tap($('turnOk'), () => { $('turn').hidden = true; });
 
-  applyCar(); car.place(trip.spot.x, trip.spot.z, trip.spot.yaw);
+  applyCar(); car.place(trip.spot.x, trip.spot.z, trip.spot.yaw); car.hitch(save.cargo);
 }
