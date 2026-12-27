@@ -22,7 +22,7 @@
 - `js/physics.js` – Federung, Radlast, Schlupf, Sperre, Low-Range, Bodenfreiheit
 - `js/world.js` – Darstellung: Gelände, Bäume, Felsen, Hütte, Beleuchtung
 - `js/effects.js` – Partikel: Erdbrocken und Auspuffstoß (feste Pools, Drosselung je Qualitätsstufe)
-- `js/audio.js` – Ton aus reiner Web Audio API: Klangschleifen, Mischung, Entsperren, Stumm/Pause
+- `js/audio.js` – Ton aus reiner Web Audio API: Klangschleifen, Einzelgeräusche, Mischung, Entsperren, Stumm/Pause. Dauerklänge ohne helle Klicks, vor jedem WaveShaper Pegel unter 1
 - `js/haptics.js` – kurze Vibrationsimpulse, abschaltbar in der Garage
 - `js/ui.js` – Touch-Steuerung, Kamera-Gesten, HUD, Reset, Garage
 - `js/main.js` – Game-Loop, Adaptive Quality, Bootstrapping
@@ -30,5 +30,5 @@
 ## Arbeitsweise
 - Kleine, nachvollziehbare Änderungen pro Commit.
 - Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
-- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` (alle ohne Abhängigkeiten).
+- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung). Alle ohne Abhängigkeiten.
 - Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.
