@@ -15,6 +15,8 @@
 ## Ziel-Dateistruktur (bei Modularisierung)
 - `index.html` – Einstiegspunkt, Layout, Import-Map
 - `style.css` – Touch-HUD & Vollbild-Styling
+- `manifest.json`, `icons/` – installierbare Vollbild-PWA, nur relative Pfade (GitHub-Pages-Unterpfad). Alle PNGs stammen aus `icons/icon.svg`
+- `sw.js` – Service Worker: Spieldateien zuerst aus dem Netz, Icons und Three.js zuerst aus dem Cache. Neue Dateien in `js/` in die Liste `APP` eintragen, bei geänderten Icons oder Three.js-Version `CACHE_VERSION` erhöhen
 - `js/config.js` – `TUNE`, `CARS`, `WINCH`, Ausbaustufen und Preise (`SHOP`, `SHARED`, `PAY`). `CARS.fourby` und `WINCH` sind der volle Ausbau, schwächere Stufen überschreiben nur einzelne Werte in `set`
 - `js/progress.js` – Credits, gekaufte/eingebaute Teile, Speicherstand (`localStorage`), Text-Backup, Sandbox (ohne DOM und Three.js)
 - `js/track.js` – Streckendaten ohne Three.js: Wegverlauf, Höhenfunktion, Gruben, Hindernisse, Anker, Checkpoints
@@ -37,7 +39,7 @@
 ## Arbeitsweise
 - Kleine, nachvollziehbare Änderungen pro Commit.
 - Nach jedem Umbau auf konsistente ES-Modul-Importe (relative Pfade mit `.js`-Endung!) und fehlerfreie Syntax prüfen.
-- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung), nach Änderungen an Texturen, Nässekarte oder Matsch am Auto `node tests/grafik.mjs`, nach Änderungen an Wald, Kamera, Reifen oder Radhäusern `node tests/wald.mjs` (Fahrkorridor, Blick der Kamera durch die echten Zweige, Radfreigang). Alle ohne Abhängigkeiten.
+- Nach Änderungen an Strecke, Schlamm oder Physik `node tests/strecke.mjs` laufen lassen, nach Änderungen an Teilen, Preisen oder Speicherstand `node tests/garage.mjs`, nach Änderungen an Ton, Partikeln oder Vibration `node tests/rueckmeldung.mjs` und `node tests/klang.mjs` (rechnet die Klangkette während der Fahrt durch: Kappen, Klicks, Höhen, Glättung), nach Änderungen an Texturen, Nässekarte oder Matsch am Auto `node tests/grafik.mjs`, nach Änderungen an Wald, Kamera, Reifen oder Radhäusern `node tests/wald.mjs` (Fahrkorridor, Blick der Kamera durch die echten Zweige, Radfreigang), nach neuen oder umbenannten Dateien und Änderungen an Manifest, Icons, Import-Map oder Service Worker `node tests/pwa.mjs`. Alle ohne Abhängigkeiten.
 - Bäume und Büsche nie als halb durchsichtige Flächen, nur ausgestanzt (`alphaTest`), Zweige am Weg bleiben über der Kamera.
 - Eigene Shader-Zusätze nur über `patch()` in `js/ground.js`: Fehlt eine Stelle in Three.js, erscheint eine Warnung in der Konsole. Nach Änderungen daran alle drei Stufen im Browser ansehen (`#test` in der Adresse, dann `__t.setLevel(0…2)`).
 - Bei jeder Antwort kurz dazusagen, was genau auf dem Handy live getestet werden soll.
