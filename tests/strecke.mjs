@@ -174,8 +174,8 @@ if (part === 'serie2') { r = drive(setup('fourby', 0, 0, 0, { drive: 1, low: tru
 if (part === 'kamera') {
   globalThis.innerWidth = 844; globalThis.innerHeight = 390;
   const { cam, moveCam, snapCam } = await import('../js/ui.js'), eye = { position: { set() {} }, lookAt() {} };
-  for (const [name, key, line, a, b] of [['Hohlweg, Rillen', 'fourby', T.pathX, ...D], ['Hohlweg, Mittelsteg', 'starter', crest, ...D], ['Steilstück', 'fourby', T.pathX, ...E], ['Kammlinie', 'fourby', crest, ...E]]) {
-    const sim = at(key, a, line), { car } = sim; snapCam(car); let low = 9, hidden = 0, trunk = 0, jump = 0, n = 0, frames = 0;
+  for (const cargo of ['none', 'heavy']) for (const [name, key, line, a, b] of [['Hohlweg, Rillen', 'fourby', T.pathX, ...D], ['Hohlweg, Mittelsteg', 'starter', crest, ...D], ['Steilstück', 'fourby', T.pathX, ...E], ['Kammlinie', 'fourby', crest, ...E]]) {
+    const sim = at(key, a, line), { car } = sim; car.hitch(cargo); snapCam(car); let low = 9, hidden = 0, trunk = 0, jump = 0, n = 0, frames = 0;
     for (; car.p[2] < b && n < 14400; n++) {
       const look = car.p[2] + 3.2, d = Math.atan2(line(look) - car.p[0], 3.2) - car.yaw();
       car.input.steer = Math.max(-1, Math.min(1, d * 3)); car.input.gas = Math.max(0.06, Math.min(0.8, 0.25 + (1.8 - car.speed) * 0.5)); step(sim, n);
@@ -187,7 +187,7 @@ if (part === 'kamera') {
       if (groundBlock(cam.x, cam.y, cam.z, f.wx, f.wy + 0.1, f.wz, 0)) hidden++;
       if (blocker(obstacles, cam.x, cam.y, cam.z, f.wx, f.wy, f.wz, 0, null)) trunk++;
     }
-    check(low > 0.44 && hidden / frames < 0.02 && trunk / frames < 0.03 && jump < 9, `Kamera ${name}`, `tiefster Punkt ${low.toFixed(2)} m über Boden, Vorderrad verdeckt: Boden ${(hidden / frames * 100).toFixed(0)} %, Stamm ${(trunk / frames * 100).toFixed(0)} %, schnellste Bewegung ${jump.toFixed(1)} m/s`);
+    check(low > 0.44 && hidden / frames < 0.02 && trunk / frames < 0.03 && jump < 9, `Kamera ${name}${cargo === 'none' ? '' : ' mit Anhänger'}`, `tiefster Punkt ${low.toFixed(2)} m über Boden, Vorderrad verdeckt: Boden ${(hidden / frames * 100).toFixed(0)} %, Stamm ${(trunk / frames * 100).toFixed(0)} %, schnellste Bewegung ${jump.toFixed(1)} m/s`);
   }
 }
 

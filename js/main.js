@@ -17,6 +17,7 @@ const MAX_DPR = [1.5, 1.1, 0.85];
 let dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR[0]);
 let renderer, world, mud, car, trip, save, sound, haptics;
 let lastT = 0, acc = 0, hudT = 0, sizeDirty = false;
+const focus = [0, 0, 0];                                     // Mitte des Schattenausschnitts
 
 function resize() {
   sizeDirty = false;
@@ -34,6 +35,8 @@ function watch(dt) {
   slowT = dt > 1 / 38 ? slowT + dt : Math.max(0, slowT - dt * 0.6);
   if (slowT > 3 && level < 2) setLevel(level + 1);
 }
+/* Mit Anhänger rückt der Ausschnitt nach hinten, sonst endet der Schatten in der niedrigen Stufe mitten auf der Ladung */
+function centre() { const t = car.trailer; if (!t.on) return car.p; for (let n = 0; n < 3; n++) focus[n] = car.p[n] * 0.55 + t.p[n] * 0.45; return focus; }
 function advance(dt) {
   if (inGarage()) return;                                    // in der Garage steht die Fahrt still
   readInput(car); acc += dt; let n = 0;
@@ -41,7 +44,7 @@ function advance(dt) {
   if (n === 16) acc = 0;
   mud.relax(dt);
   for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
-  world.effects.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.sky.update(car.p, world.camera); world.forest.update(car.p); world.rope(car, dt); showGas(car.input.gas);
+  world.effects.step(car, dt); drawCar(world, car, dt); moveCam(world.camera, car, dt); world.sky.update(centre(), world.camera); world.forest.update(car.p); world.rope(car, dt); showGas(car.input.gas);
   const hit = car.hit, rub = car.rub, bump = car.bump; car.hit = car.rub = car.bump = 0;   // Aufprall, Schleifen, Durchschlag seit dem letzten Bild
   sound.update(car, dt, hit, rub, bump); if (hit > 0.6) haptics.buzz('hit');
   if ((hudT += dt) > 0.1) { hudT = 0; hud(car); checkTrip(trip, car, save, haptics); }
@@ -72,17 +75,17 @@ async function boot() {
     if (navigator.deviceMemory <= 3) setLevel(1);            // schwache Android-Geräte beginnen gleich eine Stufe tiefer
     car = new Vehicle(mud, world.obstacles, world.anchors);
     trip = new Trip(); save = new Progress(storage()); sound = new Sound(storage()); haptics = new Haptics(storage());
-    initUI({ car, mud, trip, models: world.models, save, sound, haptics }); sound.listen(window);
+    initUI({ car, mud, trip, models: world.models, trailer: world.trailer, save, sound, haptics }); sound.listen(window);
   } catch (e) { $('msg').textContent = fail; throw e; }
 
   const quiet = on => sound.pause('hidden', on);
   addEventListener('pagehide', () => quiet(true)); addEventListener('pageshow', () => quiet(document.hidden));
-  document.addEventListener('visibilitychange', () => { quiet(document.hidden); release(); car.winch.detach(); hud(car); lastT = 0; });
+  document.addEventListener('visibilitychange', () => { quiet(document.hidden); release(); car.winch.detach(); car.halt(); hud(car); lastT = 0; });
   // Nur vormerken: Größe direkt vor dem nächsten Bild ändern, sonst blitzt die Fläche leer auf
   new ResizeObserver(() => { sizeDirty = true; }).observe($('view'));
   resize(); snapCam(car); hud(car);
   for (const p of mud.tiles) refreshPatch(mud, p);
-  moveCam(world.camera, car, 0); drawCar(world, car, 0); world.sky.update(car.p, world.camera); world.forest.update(car.p);
+  moveCam(world.camera, car, 0); drawCar(world, car, 0); world.sky.update(centre(), world.camera); world.forest.update(car.p);
   // Alle Shader auf einmal anstoßen und im Hintergrund übersetzen lassen, solange noch der Ladehinweis steht. Meldet der Treiber nichts, geht es nach 6 s trotzdem weiter.
   const t2 = performance.now();
   if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([renderer.compileAsync(world.scene, world.camera).catch(() => {}), new Promise(r => setTimeout(r, 6000))]);

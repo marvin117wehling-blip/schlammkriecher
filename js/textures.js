@@ -287,6 +287,16 @@ export const SHEETS = {
       im.data[k] = im.data[k + 1] = im.data[k + 2] = t;
     }
     return { detail: im };
+  },
+  /* Dasselbe für den Einachs-Anhänger: Ladefläche, vorn die schmale Deichsel, zwei Flecken an der Achse (v = 1 ist vorn) */
+  axle() {
+    const S = 128, im = image(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = Math.abs((x + 0.5) / S * 2 - 1), v = (y + 0.5) / S * 2 - 1, bed = Math.hypot(Math.max(0, u - 0.38) / 0.46, Math.max(0, Math.abs(v + 0.18) - 0.42) / 0.3), bar = Math.hypot(u / 0.2, Math.max(0, Math.abs(v - 0.5) - 0.3) / 0.16), w = Math.hypot((u - 0.77) / 0.15, (v + 0.205) / 0.14);
+      const t = Math.max(0.74 * (1 - smooth(0, 1, bed)), 0.5 * (1 - smooth(0.2, 1, bar)), 1 - smooth(0.35, 1.35, w)) * (1 - smooth(0.9, 1, Math.max(u, Math.abs(v)))) * 255, k = (y * S + x) * 4;
+      im.data[k] = im.data[k + 1] = im.data[k + 2] = t;
+    }
+    return { detail: im };
   }
 };
 function pebbles(S, rnd, count, r0, r1, C, h, r, tones) {
@@ -298,7 +308,7 @@ function pebbles(S, rnd, count, r0, r1, C, h, r, tones) {
 }
 
 /* ---------- Übergabe an Three.js ---------- */
-export const NO_TILE = { contact: true, cut: true, foliage: true };
+export const NO_TILE = { contact: true, axle: true, cut: true, foliage: true };
 /* Anisotropie je Qualitätsstufe [Farbe, Detail], zusätzlich durch die GPU begrenzt */
 const ANISO = [[4, 2], [2, 1], [1, 1]];
 export function createTextures(THREE, renderer) {
