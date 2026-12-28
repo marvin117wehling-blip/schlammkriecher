@@ -137,6 +137,14 @@ const LOOPS = {
   planks: { sec: 4.7, fill(d) {
     for (let i = 0; i < 34; i++) { const f = rnd(78, 150); knock(d, Math.floor((i + rnd(0, 0.55)) / 34 * d.length), rnd(0.35, 1), 0.009, [[f, 1, rnd(0.035, 0.06)], [f * 2.2, 0.5, 0.028], [f * 3.4, 0.16, 0.016]]); }
   } },
+  /* Motorsäge: 60 Zweitakt-Stöße mit 50 je Sekunde, jeder rund angesetzt, jeder vierte bis fünfte fällt schwächer aus. Das gibt im Standgas das Knattern, unter Last läuft es zusammen */
+  saw: { sec: 1.2, fill(d) {
+    for (let i = 0; i < 60; i++) {
+      const at = Math.floor((i + rnd(0, 0.07)) / 50 * RATE), a = (i % 9 === 3 || i % 9 === 7 ? 0.5 : 1) * rnd(0.88, 1.08); let y = 0;
+      for (let n = 0; n < 700; n++) { const t = n / RATE; y += 0.2 * (rnd(-1, 1) - y); d[(at + n) % d.length] += a * (t / 0.0034 * Math.exp(1 - t / 0.0034) + 0.4 * y * Math.min(1, t / 0.004) * Math.exp(-t / 0.009)) * Math.min(1, (700 - n) / 120); }
+      knock(d, at + 30, a * 0.3, 0.004, [[150, 1, 0.014], [262, 0.7, 0.01]]);
+    }
+  } },
   /* Untersetzung: Zahneingriff bei 200 Hz mit Seitenbändern der Wellen */
   gear: { sec: 1.5, fill(d) { tones(d, [[300, 1], [288, 0.3], [312, 0.25], [600, 0.3], [900, 0.1]], 12); } },
   /* Windenmotor: brummender Elektromotor bei 100 Hz Grundton */
@@ -178,6 +186,22 @@ const HITS = {
     for (const [at, a] of [[0.01, 0.75], [0.27, 0.85], [0.53, 1]]) knock(d, Math.floor(at * RATE), a, 0.003, [[172, 1, 0.05], [318, 0.8, 0.034], [545, 0.42, 0.018], [830, 0.12, 0.008]]);
     knock(d, Math.floor(0.86 * RATE), 1, 0.008, [[84, 1, 0.075], [146, 0.7, 0.05], [262, 0.3, 0.03]]);
   } },
+  /* Baum neigt sich: Fasern ächzen erst langsam, dann dichter, dazwischen reißen ein paar dumpf. Endet kurz vor dem Aufschlag */
+  fell: { sec: 2.7, fill(d) {
+    for (let t = 0.03; t < 2.35; t += rnd(0.85, 1.15) / (13 + 34 * (t / 2.35) ** 2)) { const u = t / 2.35, a = (0.25 + 0.75 * u) * (1 - smooth(0.9, 1, u)) * rnd(0.6, 1), b = rnd(0.94, 1.06); knock(d, Math.floor(t * RATE), a, 0.005, [[118 * b, 1, 0.026], [204 * b, 0.7, 0.018], [342 * b, 0.25, 0.01]]); }
+    for (const [t, a] of [[0.05, 0.9], [0.8, 0.55], [1.35, 0.8], [1.75, 1], [2.05, 1.2]]) knock(d, Math.floor(t * RATE), a * 1.5, 0.004, [[86, 1, 0.05], [176, 0.9, 0.034], [310, 0.5, 0.018], [505, 0.18, 0.01]]);
+  } },
+  /* Stamm schlägt auf: satter, tiefer Stoß in weichen Boden, kurz danach federt er noch einmal nach */
+  thud: { sec: 1.3, fill(d) {
+    for (const [at, a] of [[0, 1], [0.42, 0.3]]) { let ph = 0, y = 0; const s = Math.floor(at * RATE); for (let n = 0; s + n < d.length; n++) { const t = n / RATE; ph += 2 * Math.PI * (52 + 44 * Math.exp(-t / 0.05)) / RATE; y += 0.045 * (rnd(-1, 1) - y); d[s + n] += a * smooth(0, 0.012, t) * ((Math.sin(ph) + 0.6 * Math.sin(2 * ph + 0.4) + 0.3 * Math.sin(3 * ph)) * Math.exp(-t / 0.13) + 4.5 * y * Math.exp(-t / 0.16)); } }
+    knock(d, 160, 0.7, 0.008, [[142, 1, 0.07], [228, 0.5, 0.045]]);
+  } },
+  /* Zweige und Nadeln: weiches Rauschen in unruhigen Schüben, läuft langsam aus */
+  rustle: { sec: 1.5, fill(d) {
+    let a = 0, b = 0, c = 0, e = 0, g = 0, w = 0; for (let n = 0; n < d.length; n++) { const t = n / RATE; if (n % 900 === 0) w = rnd(0.25, 1); g += 0.004 * (w - g); a += 0.13 * (rnd(-1, 1) - a); b += 0.13 * (a - b); e += 0.2 * (b - e); c += 0.03 * (e - c); d[n] = (e - c) * g * smooth(0, 0.07, t) * Math.exp(-t / 0.42); }
+  } },
+  /* Stamm auf Stamm: zwei kurze, hohle Schläge */
+  log: { sec: 0.55, fill(d) { knock(d, 0, 1, 0.005, [[112, 1, 0.055], [196, 0.85, 0.04], [324, 0.4, 0.022], [470, 0.12, 0.012]]); knock(d, Math.floor(0.13 * RATE), 0.45, 0.006, [[138, 1, 0.045], [236, 0.6, 0.03], [360, 0.2, 0.016]]); } },
   /* Wasserstrahl auf Blech: weiches Rauschen, schwillt an und läuft aus */
   spray: { sec: 1.6, fill(d) { let a = 0, b = 0, c = 0, e = 0; for (let n = 0; n < d.length; n++) { const t = n / RATE; a += 0.13 * (rnd(-1, 1) - a); c += 0.13 * (a - c); e += 0.13 * (c - e); b += 0.03 * (e - b); d[n] = (e - b) * smooth(0, 0.16, t) * (1 - smooth(1.0, 1.55, t)) * (1 + 0.2 * Math.sin(2 * Math.PI * 3.1 * t)); } } },
   /* Luft ablassen: gedämpftes Zischen, das weich ausläuft */
@@ -195,7 +219,7 @@ export function sounds() {
   return out;
 }
 
-const QUIET = ['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'water', 'planks', 'rub', 'motor', 'click', 'timber'];   // Regler, die auf dem ruhigen Hof auf null gehen
+const QUIET = ['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'water', 'planks', 'rub', 'motor', 'click', 'timber', 'saw'];   // Regler, die auf dem ruhigen Hof auf null gehen
 const ease = (dt, tau) => 1 - Math.exp(-dt / tau);           // Anteil, um den ein geglätteter Wert je Bild nachzieht
 /* Regler: gibt nur spürbare Änderungen an den Tonprozess weiter */
 class Knob {
@@ -210,7 +234,7 @@ export class Sound {
     this.muted = false; try { this.muted = this.store?.getItem(KEY) === 'aus'; } catch (_) { /* dann eben mit Ton */ }
     this.holds = new Set(); this.touched = false; this.timer = 0; this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
     this.rev = this.load = this.coast = this.clock = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.tight = this.flex = this.twist = 0;
-    this.wash = this.logs = this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false;
+    this.wash = this.logs = this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false; this.foot = false; this.sawing = this.afoot = this.bite = this.hum = 0;
     this.home = this.calm = false; this.wet = 0; this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(6);   // letzter Stand der Schalter und Federn
   }
   get available() { return !this.broken; }
@@ -295,6 +319,8 @@ export class Sound {
     const wg = gain(0, bus), wf = filter('lowpass', 380, 0.8, wg), ws = loop('emotor', 0, wf), cg = gain(0, bus), cf = filter('bandpass', 850, 1.6, cg), cs = loop('ratchet', 0, cf);
     // Holzanhänger: Knarzen der Ladung, sehr leise
     const tw = gain(0, bus), ti = loop('timber', Math.random(), filter('lowpass', 520, 0.6, tw));
+    // Motorsäge: runde Stöße, zwei Resonanzen im Gehäuse, Tiefpass öffnet sich beim Schneiden nur bis in die Mitten
+    const qg = gain(0, bus), qf = filter('lowpass', 380, 0.7, qg), qs = loop('saw', 0, filter('peaking', 215, 1.1, filter('peaking', 520, 1.3, qf, 5), 6));
     // Eigener Hof: auf den Strecken bleibt der Regler auf null
     const yg = gain(0, bus); loop('yard', Math.random(), filter('lowpass', 700, 0.6, yg));
     // Feste Regler für Einzelgeräusche, end = ab wann wieder frei
@@ -310,6 +336,7 @@ export class Sound {
       water: knob(hg.gain, 0.003, 0.14), waterF: knob(hf.frequency, 5, 0.15), planks: knob(pg.gain, 0.003, 0.08), planksRate: knob(ps.playbackRate, 0.01, 0.12),
       rub: knob(bg.gain, 0.004, 0.04), motor: knob(wg.gain, 0.003, 0.05), motorRate: knob(ws.playbackRate, 0.004, 0.12), motorCut: knob(wf.frequency, 6),
       yard: knob(yg.gain, 0.004, 0.5), timber: knob(tw.gain, 0.003, 0.15), timberRate: knob(ti.playbackRate, 0.01, 0.2),
+      saw: knob(qg.gain, 0.003, 0.07), sawRate: knob(qs.playbackRate, 0.006, 0.09), sawF: knob(qf.frequency, 6, 0.1),
       click: knob(cg.gain, 0.004, 0.03), clickRate: knob(cs.playbackRate, 0.01, 0.05), clickF: knob(cf.frequency, 8)
     };
     this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
@@ -325,17 +352,20 @@ export class Sound {
     // Totmann: bleibt die Spielschleife stehen, blendet der Ton von selbst aus statt zu dröhnen
     if (t - this.beat > 0.25) { this.beat = t; const g = this.guard.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1, t, 0.03); g.setTargetAtTime(0, t + 0.9, 0.08); }
     this.k.yard.set(!this.home ? 0 : this.calm ? 0.13 : 0.06, t); if (this.calm) return this.hush(car, t);
-    this.motor(car, dt, t); this.ground(car, dt, t); this.crossing(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.towed(car, dt, t); this.levers(car, t);
+    this.motor(car, dt, t); this.ground(car, dt, t); this.crossing(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.towed(car, dt, t); this.chain(dt, t); this.levers(car, t);
   }
 
   /* Hof in ruhiger Ansicht: Motor aus, alle Fahrgeräusche gleiten auf null. Beim Losfahren setzen sie von dort wieder ein */
   hush(car, t) {
-    for (const n of QUIET) this.k[n].set(0, t); this.rev = this.load = this.coast = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.wash = this.logs = this.wood = 0; this.towing = false; this.note(car);
+    for (const n of QUIET) this.k[n].set(0, t); this.rev = this.load = this.coast = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.wash = this.logs = this.wood = this.bite = this.hum = 0; this.towing = false; this.note(car);
   }
   /* home = auf dem eigenen Hof, calm = ruhige Ansicht ohne laufenden Motor */
   setScene(home, calm) { this.home = home; this.calm = calm; }
+  /* foot = Spieler ist ausgestiegen: das Auto tuckert leiser im Hintergrund. saw: 0 aus, 1 Standgas in der Hand, 2 sägt */
+  setFoot(on) { this.foot = on; }
+  saw(n) { this.sawing = n; }
   /* Einzelgeräusch von der Oberfläche aus (Bauen, Waschen), nur wenn gerade Ton läuft */
-  event(name, vol, rate) { if (this.playing) try { this.shot(name, vol, rate, this.ctx.currentTime); } catch (e) { this.fail(e); } }
+  event(name, vol, rate = 1) { if (this.playing) try { this.shot(name, vol, rate, this.ctx.currentTime); } catch (e) { this.fail(e); } }
 
   /* --- Motor: Drehzahl folgt Rädern und Gas mit Schwungmasse, Last drückt sie, öffnet Ansaugung und Auspuff und macht den Klang rauer.
      Ohne Gas schiebt das Auto den Motor: dunkler und leiser. In der Low-Range dreht er bei gleichem Tempo 2,5-mal so hoch, das steckt schon in car.revs. --- */
@@ -353,7 +383,7 @@ export class Sound {
     k.engRate.set(rate, t); k.dieselRate.set(rate * 2.5, t); k.airRate.set(rate, t);
     k.engCut.set((440 + 340 * this.load + 170 * this.rev + 40 * low - 230 * this.coast + V.cut) * dull, t);
     k.engDrive.set(0.7 + 0.8 * this.load + 0.12 * low - 0.15 * this.coast, t);
-    k.eng.set((0.44 + 0.12 * this.load + 0.04 * this.rev - 0.1 * this.coast) * V.eng * (1 - 0.4 * this.wet), t);
+    this.afoot += ((this.foot ? 1 : 0) - this.afoot) * ease(dt, 0.5); k.eng.set((0.44 + 0.12 * this.load + 0.04 * this.rev - 0.1 * this.coast) * V.eng * (1 - 0.4 * this.wet) * (this.afoot < 0.002 ? 1 : 1 - 0.6 * this.afoot), t);
     k.air.set(0.62 * this.load * (0.55 + 0.45 * this.rev) * V.air * dull, t); k.airF.set(330 + 300 * this.load + 120 * this.rev, t);
     // Untersetzung summt mit dem Tempo der Räder, unter Last etwas deutlicher
     const N = car.wheels.length; let v = 0; for (let n = 0; n < N; n++) v += Math.abs(car.wheels[n].om) * car.spec.R / N;
@@ -438,6 +468,12 @@ export class Sound {
     this.wood += (want - this.wood) * ease(dt, want > this.wood ? 0.12 : 0.6);
     k.timber.set(this.wood < 0.02 ? 0 : 0.3 * this.wood * heavy, t); k.timberRate.set(1.12 - 0.22 * heavy + 0.08 * this.wood, t);
     if (jump > 700 && this.knockT <= 0) { this.knockT = 1.1; this.shot('hitch', 0.1 + 0.28 * smooth(700, 4000, jump), 1.12 - 0.2 * heavy + rnd(-0.04, 0.04), t); }
+  }
+
+  /* --- Motorsäge: im Standgas leise, beim Schneiden zieht sie hoch und wird satter. Alles gleitet, auch das Loslassen --- */
+  chain(dt, t) {
+    const k = this.k; this.hum += ((this.sawing > 0 ? 1 : 0) - this.hum) * ease(dt, 0.25); this.bite += ((this.sawing > 1 ? 1 : 0) - this.bite) * ease(dt, this.sawing > 1 ? 0.16 : 0.22);
+    k.saw.set(this.hum < 0.01 ? 0 : this.hum * (0.09 + 0.33 * this.bite), t); k.sawRate.set(0.78 + 1.05 * this.bite + 0.05 * this.bite * Math.sin(this.clock * 7.3) + 0.02 * Math.sin(this.clock * 3.1), t); k.sawF.set(380 + 620 * this.bite, t);
   }
 
   /* --- Schalter: hört auf den Zustand des Autos, die Knöpfe selbst wissen nichts vom Ton. Umbau in der Garage klackt nicht --- */

@@ -85,7 +85,7 @@ function measure(d) {
 async function studio(key, z, { x = null, off = 0, low = false, drive = key === 'starter' ? 0 : 1, solo = null, anchors = [], cargo = 'none' } = {}) {
   const s = new Sound(null, RenderAudio), on = {}; s.listen({ addEventListener: (n, f) => { on[n] = f; } }); on.pointerup(); await wait(1);
   const lineX = x === null ? T.pathX : () => x, car = new Vehicle(new MudField(map.tiles), map.obstacles(), anchors); car.setCar(key); car.place(lineX(z) + off, z, x === null ? T.pathYaw(z) : 0); car.low = low; car.drive = drive; car.hitch(cargo); s.note(car);
-  if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click', 'timber', 'water', 'planks'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
+  if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click', 'timber', 'water', 'planks', 'saw'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
   const names = new Map(Object.entries(s.buf).map(([k, b]) => [b, k])), c = s.ctx;
   const run = (sec, gas = 0, each) => {
     const N = Math.round(sec * FPS), out = new Float32Array(N * FRAME); c.driving = true;
@@ -213,6 +213,21 @@ console.log('Hof: ruhige Ansicht, Rangieren, Bauen');
   for (const [name, vol] of [['build', 0.75], ['spray', 0.5]]) { const a = q.run(0.2, 0); q.s.event(name, vol, 1); const e = measure(q.run(2, 0)), h = q.heard(); check(h[name] === 1 && e.peak > 0.05 && e.peak < 0.8 && e.high3 < -34 && q.c.drive < 1, `Geräusch „${name}“: einmal, satt, nichts kappt`, `Spitze ${e.peak.toFixed(2)}, über 3 kHz ${e.high3.toFixed(1)} dB`); }
   q.s.setScene(true, false); const go = measure(q.run(3, 0.4)); q.s.setScene(true, true); q.run(1.5, 0); check(go.peak > 0.15 && go.peak < 0.8 && q.v('eng') < 0.02 && q.c.hard === 0 && q.c.bad === 0 && q.c.drive < 1, 'Rangieren: Motor setzt weich ein und wieder aus', `Spitze ${go.peak.toFixed(2)}`);
   useMap('forst'); const f = await studio('fourby', 22); f.run(2, 0.5); check(f.v('yard') === 0, 'auf der Strecke ist vom Hof nichts zu hören');
+}
+
+console.log('Zu Fuß: Motorsäge und Baumfall');
+{
+  const plain = await studio('fourby', 22); plain.run(3, 0); const loud = plain.v('eng'); check(plain.v('saw') === 0, 'im Auto ist die Säge aus');
+  for (const key of ['fourby', 'ural']) {
+    const q = await studio(key, 22); q.run(1, 0); q.heard(); const n0 = q.c.nodes; q.s.setFoot(true); q.s.saw(1); const idle = measure(q.run(4, 0)), quiet = q.v('saw'); if (key === 'fourby') check(q.v('eng') < loud * 0.5 && q.v('eng') > 0.05, 'Auto tuckert leiser weiter', `${loud.toFixed(2)} → ${q.v('eng').toFixed(2)}`);
+    const work = measure(q.run(8, 0, t => q.s.saw(t % 2 < 1.4 ? 2 : 1))), n = Object.values(q.heard()).reduce((a, b) => a + b, 0); q.s.saw(2); q.run(1, 0); const full = q.v('saw');
+    check([idle, work].every(m => m.nan === 0 && m.peak < 0.8 && m.high < -14 && m.high3 < -34) && q.c.drive < 1 && q.c.hard === 0 && q.c.bad === 0 && q.c.nodes - n0 === n, `${key}: Säge im Standgas und beim Schneiden sauber und geglättet`, `Spitze ${idle.peak.toFixed(2)} / ${work.peak.toFixed(2)}, über 1 kHz ${idle.high.toFixed(1)} / ${work.high.toFixed(1)} dB, über 3 kHz ${idle.high3.toFixed(1)} / ${work.high3.toFixed(1)} dB`);
+    check(quiet > 0.05 && full > quiet * 3 && work.rms > idle.rms + 3, `${key}: leise in der Hand, kernig im Holz`, `${idle.rms.toFixed(1)} → ${work.rms.toFixed(1)} dB`);
+    q.s.saw(0); q.s.setFoot(false); q.run(3, 0); check(q.v('saw') === 0 && q.v('eng') > 0.2, `${key}: nach dem Einsteigen still, Motor wieder da`);
+  }
+  const s = await studio('fourby', 22, { solo: ['saw'] }); s.run(0.5, 0); s.s.saw(2); s.run(1, 0); const m = measure(s.run(4, 0)); check(m.high < -11 && m.high3 < -32 && m.spike < 0.1, 'Säge allein: kein Kreischen, kein Knistern', `${m.rms.toFixed(1)} dB, über 1 kHz ${m.high.toFixed(1)} dB, über 3 kHz ${m.high3.toFixed(1)} dB, größte Spitze ${m.spike.toFixed(3)}`);
+  const q = await studio('fourby', 22); q.s.setFoot(true); q.s.saw(1); q.run(2, 0); q.heard(); for (const [name, vol, sec] of [['fell', 0.95, 2.8], ['thud', 1, 1.4], ['rustle', 0.8, 1.6], ['log', 0.9, 0.7]]) { q.s.event(name, vol); const e = measure(q.run(sec, 0)), h = q.heard(); check(h[name] === 1 && e.nan === 0 && e.peak > 0.08 && e.peak < 0.85 && e.high3 < -30 && q.c.drive < 1 && q.c.hard === 0, `Geräusch „${name}“: einmal, dumpf, nichts kappt`, `Spitze ${e.peak.toFixed(2)}, ${e.rms.toFixed(1)} dB, über 3 kHz ${e.high3.toFixed(1)} dB, Begrenzer ${q.c.drive.toFixed(2)}`); }
+  q.s.saw(2); q.s.event('thud', 1); q.s.event('rustle', 0.8); q.s.event('log', 1); const all = measure(q.run(2, 0)); check(all.peak < 0.85 && all.nan === 0 && q.c.drive < 1, 'alles zugleich: nichts kappt', `Spitze ${all.peak.toFixed(2)}, Begrenzer-Eingang ${q.c.drive.toFixed(2)} von 1`);
 }
 
 console.log('Dauerlauf');
