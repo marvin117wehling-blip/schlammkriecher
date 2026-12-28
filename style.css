@@ -111,7 +111,7 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 /* Ankunft: kleine Karte in der freien Mitte, verdeckt weder Auto noch Daumenbereich */
 #arrive { position: absolute; left: 50%; top: calc(var(--t) + 62px); transform: translateX(-50%); width: max-content; max-width: 44vw; padding: 10px 12px; border-radius: 12px; background: var(--panel); text-align: center; }
 #arrive p { margin-bottom: 8px; color: var(--dim); } #arrive b { display: block; color: var(--text); font-size: 15px; }
-#arrive button { min-height: 42px; padding: 0 14px; margin: 0 3px; border-radius: 10px; background: rgba(236,230,214,.16); font-weight: 700; }
+#arrive button { min-height: 42px; padding: 0 14px; margin: 3px; border-radius: 10px; background: rgba(236,230,214,.16); font-weight: 700; }
 #arrive #goOn { background: var(--text); color: var(--panel-solid); }
 /* Garage: eine Seite zum Scrollen, große Tasten */
 #garage { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--panel-solid); font-size: 14px; }
@@ -159,6 +159,39 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   background: #1f1e1a; color: var(--text); font: 16px/1.3 ui-monospace, Menlo, Consolas, monospace;      /* unter 16px zoomt iOS beim Antippen */
   user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; touch-action: pan-y; word-break: break-all;
 }
+/* Eigener Hof. body.home = auf dem Hof, body.view = ruhige Ansicht ohne Fahrpedale, body.sheet = Seitenblatt offen */
+#yard, #bView, #bBuild, #bWash { display: none; }
+.home #bHook, .home #bPull, .view #tele, .view #steer, .view #drive, .view #bDrive, .view #bLow, .view #bTyre, .view #bReset { display: none; }
+.home:not(.view) #bView, .view #bBuild, .home #bWash { display: flex; }
+.view #yard { display: block; }
+#yTop { position: absolute; left: var(--l); top: var(--t); display: grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 12px; padding: 7px 12px 8px; border-radius: 10px; background: var(--panel); pointer-events: none; }
+#yTop b { font-size: 16px; } #yTop span { font-size: 16px; font-weight: 750; color: var(--amber); font-variant-numeric: tabular-nums; } #yTop small { grid-column: 1 / -1; font-size: 12px; color: var(--dim); }
+#yCars { position: absolute; left: var(--l); bottom: var(--b); display: flex; gap: 8px; }
+#yCars button, #yGo button { min-height: 56px; padding: 0 14px; border-radius: 12px; background: var(--panel); font-size: 14px; font-weight: 700; }
+#yCars button { min-width: 76px; } #yCars button.in { box-shadow: inset 0 0 0 2px var(--amber); }
+#yGo { position: absolute; right: var(--r); bottom: var(--b); display: flex; gap: 8px; }
+#yGo #yTour { min-width: 128px; background: var(--amber); color: #241c0e; font-size: 17px; } #yTour small { display: block; font-size: 12px; font-weight: 600; }
+#yard button:active { filter: brightness(1.15); }
+.sheet #yGo, .sheet #tools { display: none; }
+.view #toast { bottom: calc(var(--b) + 66px); max-width: 60vw; }
+.sheet #toast { left: var(--l); right: auto; bottom: auto; top: calc(var(--t) + 58px); max-width: calc(50vw - var(--l) - 12px); margin: 0; transform: none; text-align: left; }
+#sheet { position: absolute; right: 0; top: 0; bottom: 0; width: max(50%, 330px); max-width: 470px; display: flex; flex-direction: column; background: rgba(43, 42, 36, .95); font-size: 14px; }
+#sheet header { display: flex; align-items: center; gap: 12px; padding: var(--t) var(--r) 8px 14px; border-bottom: 1px solid var(--line); }
+#sheet header h2 { margin-right: auto; font-size: 17px; } #sheet header h2, #sCredits { white-space: nowrap; } #sCredits { color: var(--amber); font-size: 16px; font-variant-numeric: tabular-nums; }
+#sBody { flex: 1; min-height: 0; overflow: hidden auto; padding: 10px var(--r) calc(var(--b) + 8px) 14px; touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#sheet button { min-height: 48px; padding: 4px 14px; border-radius: 10px; background: rgba(236, 230, 214, .16); font-weight: 700; line-height: 1.15; touch-action: pan-y; }
+#sheet button small { display: block; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#sheet #sClose { background: var(--text); color: var(--panel-solid); }
+#sheet .buy { min-width: 96px; background: var(--amber); color: #241c0e; } #sheet .poor { background: none; box-shadow: inset 0 0 0 1px var(--amber); color: var(--amber); }
+#sheet .in { box-shadow: inset 0 0 0 2px var(--ok); }
+#sheet h3 { margin: 10px 0 6px; font-size: 14px; }
+#sheet .maps button { min-height: 104px; padding: 8px 12px; text-align: left; font-size: 16px; background: rgba(240, 164, 58, .2); } #sheet .maps button.last { background: var(--amber); color: #241c0e; }
+#sheet .maps small { margin-top: 3px; font-weight: 500; line-height: 1.25; } #sheet .maps small i { font-style: normal; font-weight: 700; }
+#sheet .more { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #sheet .more button { padding: 4px 8px; }
+#sheet .haul { gap: 8px; margin-bottom: 6px; } #sheet .haul button { min-height: 52px; padding: 4px 6px; }
+#sheet .card { margin-bottom: 10px; } #sheet .card h2 { display: flex; justify-content: space-between; align-items: center; color: var(--text); font-size: 15px; }
+#sheet .card h2 i { display: inline-block; width: 18px; height: 6px; margin-left: 4px; border-radius: 3px; background: rgba(236, 230, 214, .22); } #sheet .card h2 i.on { background: var(--ok); } #sheet .card h2 i.none { display: none; }
+#sheet .now, #sheet .done { color: var(--dim); font-size: 13px; } #sheet .done { color: var(--ok); } #sheet .stage { padding-bottom: 2px; } #sheet .stage i { font-style: normal; color: var(--ok); }
 #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; background: var(--panel-solid); color: var(--text); font-size: 16px; }
 #turn { position: absolute; inset: 0; display: none; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(33,32,27,.88); font-size: 18px; }
 #turn button { padding: 13px 20px; border-radius: 10px; background: var(--text); color: var(--panel-solid); font-weight: 700; font-size: 15px; }
@@ -170,6 +203,7 @@ button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   .big { width: 21vw; }
   #steer { gap: 6px; } #drive { gap: 6px; }
   #toast { bottom: 40vh; max-width: 80vw; }
+  #yGo { bottom: calc(var(--b) + 66px); } .view #toast { bottom: calc(var(--b) + 132px); max-width: 80vw; } #sheet { top: 42%; width: 100%; max-width: none; }
   #arrive { top: 34vh; max-width: 88vw; }
   .grid { grid-template-columns: 1fr; }
 }

@@ -30,6 +30,9 @@
 </div>
 
 <div id="tools">
+  <button class="sw" id="bView"><small>Mein Hof</small><b>Ansicht</b></button>
+  <button class="sw" id="bBuild"><small>Mein Hof</small><b>Ausbauen</b></button>
+  <button class="sw" id="bWash" hidden><small>Waschplatz</small><b>Waschen</b></button>
   <button class="sw" id="bGarage"><small>Garage</small><b>0 Cr</b></button>
   <button class="sw" id="bDrive"><small>Antrieb</small><b>Front</b></button>
   <button class="sw" id="bLow"><small>Getriebe</small><b>Normal</b></button>
@@ -53,12 +56,21 @@
     <div class="fill" id="gasF"></div><div class="ticks"></div><div class="cap">Gas</div><div class="grip" id="gasG">0</div>
   </div>
 </div>
+<div id="yard">
+  <div id="yTop"><b>Mein Hof</b><span id="yCredits"></span><small id="yInfo"></small></div>
+  <div id="yCars" role="group" aria-label="Fahrzeug wählen"></div>
+  <div id="yGo"><button id="yDrive">Rangieren</button><button id="yTour">Auf Tour<small>Zuletzt: <span id="yRoute"></span></small></button></div>
+</div>
+<aside id="sheet" aria-labelledby="sTitle" hidden>
+  <header><h2 id="sTitle"></h2><b id="sCredits"></b><button id="sClose">Schließen</button></header>
+  <div id="sBody"></div>
+</aside>
 <div id="arrive" role="status" hidden>
   <p><b id="arriveT"></b><span id="earned"></span></p>
-  <button id="goOn">Weiterfahren</button><button id="toGarage">Garage</button><button id="again">Neustart</button>
+  <button id="goOn">Weiterfahren</button><button id="toYard">Zum Hof</button><button id="toGarage">Garage</button><button id="again">Neustart</button>
 </div>
 <div id="garage" role="dialog" aria-modal="true" aria-label="Garage" hidden>
-  <header><h1>Garage</h1><span id="gTag">Sandbox</span><b id="gCredits"></b><button id="gClose">Weiterfahren</button></header>
+  <header><h1>Garage</h1><span id="gTag">Sandbox</span><b id="gCredits"></b><button id="gHome">Zum Hof</button><button id="gClose">Weiterfahren</button></header>
   <main id="gBody"></main>
 </div>
 <div id="toast" role="status"></div>
