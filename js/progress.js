@@ -28,7 +28,10 @@ const record = (raw, pay) => ({
 });
 export function normalize(raw) {
   const r = obj(raw), cars = {};
-  for (const key in SHOP) cars[key] = key === 'starter' || obj(r.cars)[key] ? garageSlot(obj(r.cars)[key], key, CAR_PARTS) : null;
+  for (const key in SHOP) {
+    if (key === 'starter' || obj(r.cars)[key]) cars[key] = garageSlot(obj(r.cars)[key], key, CAR_PARTS);
+    else if (key === 'fourby') cars[key] = null;             // spätere Fahrzeuge stehen erst nach dem Kauf im Spielstand, ältere Stände bleiben dadurch unverändert
+  }
   return {
     v: VERSION, credits: int(r.credits, 0, MAX_CREDITS, PAY.start), car: typeof r.car === 'string' && Object.hasOwn(cars, r.car) && cars[r.car] ? r.car : 'starter',
     cars, shared: garageSlot(r.shared, 'starter', SHARED_PARTS),
@@ -45,9 +48,9 @@ function parse(text) {
 /* Prüfsumme, damit abgeschnittene oder vertippte Backups auffallen */
 function sum(s) { let h = 2166136261; for (let n = 0; n < s.length; n++) h = Math.imul(h ^ s.charCodeAt(n), 16777619); return (h >>> 0).toString(36); }
 
-/* Alles gekauft: Starter in Serie, 4x4 voll ausgebaut, jede Stufe frei einbaubar */
+/* Alles gekauft: Starter in Serie, 4x4 und 6x6 voll ausgebaut, jede Stufe frei einbaubar */
 function sandboxState() {
-  const s = normalize({ cars: { fourby: {} } }), max = (slot, key, fit) => { for (const p in slot.own) { slot.own[p] = stages(key, p).length - 1; slot.fit[p] = fit[p]; } };
+  const s = normalize({ cars: Object.fromEntries(Object.keys(SHOP).map(k => [k, {}])) }), max = (slot, key, fit) => { for (const p in slot.own) { slot.own[p] = stages(key, p).length - 1; slot.fit[p] = fit[p]; } };
   for (const key in SHOP) max(s.cars[key], key, FULL[key]);
   max(s.shared, 'starter', FULL.starter); return s;
 }
