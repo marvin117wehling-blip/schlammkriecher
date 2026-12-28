@@ -3,13 +3,13 @@
    der Rückfall ohne Verbindung. Icons und Three.js kommen zuerst aus dem Cache.
    Neue Datei in js/? Hier in APP eintragen (node tests/pwa.mjs prüft das).
    ===================================================================== */
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 const PREFIX = 'schlammkriecher-', CACHE = PREFIX + CACHE_VERSION;   // *.github.io teilt sich den Speicher mit anderen Projekten, daher der Vorsatz
 
 const APP = [
   './', './index.html', './style.css', './manifest.json',
   './js/audio.js', './js/config.js', './js/dirt.js', './js/effects.js', './js/forest.js', './js/forst.js', './js/geo.js', './js/ground.js', './js/haptics.js', './js/hub.js',
-  './js/main.js', './js/maps.js', './js/mudpatch.js', './js/parts.js', './js/physics.js', './js/progress.js', './js/props.js', './js/sky.js', './js/taiga.js', './js/taigalook.js', './js/textures.js', './js/track.js', './js/trailer.js', './js/ui.js', './js/ural.js',
+  './js/main.js', './js/cuts.js', './js/foot.js', './js/harvest.js', './js/maps.js', './js/mudpatch.js', './js/parts.js', './js/physics.js', './js/player.js', './js/progress.js', './js/props.js', './js/sky.js', './js/taiga.js', './js/taigalook.js', './js/textures.js', './js/track.js', './js/trailer.js', './js/ui.js', './js/ural.js', './js/woodlook.js',
   './js/vehicles.js', './js/water.js', './js/world.js', './js/yard.js', './js/yardlook.js',
 ];
 /* Darf beim Einrichten fehlen und wird sonst beim nächsten Laden nachgeholt */

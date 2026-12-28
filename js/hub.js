@@ -4,13 +4,13 @@
    Zwei Zustände: Ansicht (die Kamera kreist um den Hof, keine Fahrt) und Rangieren (normale Steuerung).
    Plan des Hofs: yard.js, Aussehen: yardlook.js, Preise: BASE in config.js.
    ===================================================================== */
-import { BASE, CARS, CARGO, PAYS, clamp, lerp, buildSpec } from './config.js';
+import { BASE, CARS, LUMBER, PAYS, clamp, lerp, buildSpec, cargoOf, woodSale } from './config.js';
 import { map, MAPS, HOME } from './maps.js';
 import { MudField, refreshPatch } from './mudpatch.js';
 import { Vehicle } from './physics.js';
 import { drawCar } from './vehicles.js';
-import { yard, spot, BAYS, TRAILER_BAY, SHOP, SAW, WASH } from './yard.js';
-import { $, tap, cr, toast, release, readInput, snapCam } from './ui.js';
+import { yard, spot, BAYS, TRAILER_BAY, SHOP, SAW, WASH, UNLOAD } from './yard.js';
+import { $, tap, cr, bill, toast, release, readInput, snapCam, LOADS } from './ui.js';
 
 /* Blickziele: Mitte (x, y, z), Abstand, Richtung (0 = von vorn) und Neigung. near = im Hochformat so viel weiter weg */
 const VIEW = {
@@ -44,11 +44,13 @@ export function createHub(game, { car, save, sound, haptics, go, fit, credits })
     }
     // Der Anhänger steht mit der gewählten Ladung auf seinem Platz. Ein unsichtbares Auto hält ihn waagerecht
     if (save.cargo === 'none') { if (hauled) hauled.hitch('none'); }
-    else { hauled ||= new Vehicle(mud, [], []); hauled.parked = true; hauled.setCar('starter'); hauled.mud = mud; const s = hauled.spec, z = TRAILER_BAY.z - 2 - s.wheelBase * s.frontShare - 0.72; hauled.place(TRAILER_BAY.x, z, TRAILER_BAY.yaw); hauled.hitch(save.cargo); for (let n = 0; n < 420; n++) hauled.step(1 / 240); }
+    else { hauled ||= new Vehicle(mud, [], []); hauled.parked = true; hauled.setCar('starter'); hauled.mud = mud; const s = hauled.spec, z = TRAILER_BAY.z - 2 - s.wheelBase * s.frontShare - 0.72; hauled.place(TRAILER_BAY.x, z, TRAILER_BAY.yaw); hauled.hitch(save.cargo); hauled.trailer.stow(save.wood.stock); for (let n = 0; n < 420; n++) hauled.step(1 / 240); }
     world.trailer.draw(hauled || car, 0);
+    const heap = save.wood.stock - (hauled ? hauled.trailer.logs : 0); world.lumber.pile(heap);   // eigenes Holz: was nicht auf den leeren Anhänger passt, liegt auf der Abladefläche
     // Hindernisse: Bauten der Karte, dazu alles, was gerade parkt
     const list = world.obstacles, block = (o, r, h, kind, us) => { for (const u of us) { const p = spot(o, 0, u); list.push({ x: p.x, z: p.z, r, top: map.groundHeight(p.x, p.z) + h, kind, anchor: null }); } };
     list.length = 0; list.push(...map.obstacles()); for (const key of FLEET) if (owned(key) && key !== car.key) { const [w, l, h] = CARS[key].size; block(BAYS[key], w * 0.5, h, buildSpec(key).label, [-l * 0.33, 0, l * 0.33]); }
+    if (heap > 0) block({ ...UNLOAD, yaw: 0.5 }, 0.8, 0.45, 'Holzstapel', [-0.6, 0.6]);
     if (save.cargo !== 'none') block(TRAILER_BAY, 0.72, 1.1, 'Anhänger', [-0.9, 0.9]);
     for (const p of mud.tiles) if (p.dirty) refreshPatch(mud, p);
     wake(1.2);
@@ -112,6 +114,12 @@ export function createHub(game, { car, save, sound, haptics, go, fit, credits })
     if (!map.home) return; credits(); $('yCredits').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); const f = BASE.saw.stages[save.base.saw].bonus; $('yInfo').textContent = f ? `Sägewerk: +${Math.round(f * 100)} % auf Holz` : 'Sägewerk bringt Holz-Bonus';
     $('yCars').innerHTML = FLEET.filter(owned).map(k => `<button data-k="${k}" class="${k === car.key ? 'in' : ''}" aria-pressed="${k === car.key}">${buildSpec(k).label}</button>`).join('');
     $('bWash').hidden = !save.base.wash; $('yRoute').textContent = MAPS[save.map].name;
+    const n = save.wood.stock, s = woodSale(n, save.base.saw); $('ySell').hidden = !n; document.body.classList.toggle('stock', n > 0); if (n) { $('ySellT').textContent = `${n} ${n === 1 ? 'Stamm' : 'Stämme'} verkaufen`; $('ySellS').textContent = save.sandbox ? 'Sandbox: ohne Verdienst' : `${n} × ${LUMBER.price} Cr${s.extra ? ` + ${s.extra} Cr Sägewerk` : ''}`; }
+  }
+  /* Eigenes Holz am Sägewerk abladen und verkaufen */
+  function sell() {
+    const s = save.sellStock(); if (!s) return; arrange(); aim('saw'); bar(); haptics.buzz('goal'); sound.event('log', 1); sound.event('log', 0.7, 0.88);
+    toast(save.sandbox ? `${s.logs} Stämme abgeladen. Sandbox: ohne Verdienst.` : bill(s), 6000);
   }
 
   /* ---------- Ansicht und Rangieren ---------- */
@@ -130,7 +138,7 @@ export function createHub(game, { car, save, sound, haptics, go, fit, credits })
       const f = save.loadout(), raw = save.car === 'starter' && !f.drive && !f.tyre && !f.low;
       return ['Auf Tour', `<div class="maps">${Object.keys(MAPS).map(k => btn('go ' + k, MAPS[k].name, `${MAPS[k].info}<br><i>rund ${MAPS[k].length} m · ${cr(pay(k))}</i>`, k === save.map ? 'last' : '')).join('')}</div>
         ${raw ? '<p class="text">Tipp: Die Taiga ist hart für den Starter ab Werk.</p>' : ''}
-        <h3>Ladung</h3><div class="haul">${Object.keys(CARGO).map(k => btn('cargo ' + k, CARGO[k].label, CARGO[k].mass ? `+${save.bonus(k, PAYS.forst)} / +${save.bonus(k, PAYS.taiga)} Cr` : 'ohne Anhänger', k === save.cargo ? 'in' : '')).join('')}</div>
+        <h3>Ladung</h3><div class="haul">${LOADS.map(k => btn('cargo ' + k, cargoOf(k).label, k === 'empty' ? `${LUMBER.price} Cr je Stamm` : cargoOf(k).mass ? `+${save.bonus(k, PAYS.forst)} / +${save.bonus(k, PAYS.taiga)} Cr` : 'ohne Anhänger', k === save.cargo ? 'in' : '')).join('')}</div>
         <p class="text">Holz-Bonus am Ziel: Forstweg / Taiga${save.base.saw ? `, Sägewerk mit +${Math.round(BASE.saw.stages[save.base.saw].bonus * 100)} % eingerechnet` : ''}.</p>
         <div class="more">${btn('start', 'Auf dem Hof starten: ' + (save.startHome ? 'an' : 'aus'), '', save.startHome ? 'in' : '')}${btn('sandbox', 'Sandbox: ' + (save.sandbox ? 'an' : 'aus'), '', save.sandbox ? 'in' : '')}</div>`];
     },
@@ -165,7 +173,7 @@ export function createHub(game, { car, save, sound, haptics, go, fit, credits })
     const c = e.target.closest('[data-f]'); if (c) aim(c.dataset.f);
   });
   const flip = name => { opened = performance.now(); if (sheet === name) shut(); else show(name); };
-  tap($('yTour'), () => flip('tour')); tap($('bBuild'), () => flip('build')); tap($('yDrive'), drive); tap($('bView'), () => setView(true)); tap($('bWash'), wash);
+  tap($('yTour'), () => flip('tour')); tap($('bBuild'), () => flip('build')); tap($('yDrive'), drive); tap($('ySell'), sell); tap($('bView'), () => setView(true)); tap($('bWash'), wash);
   tap($('yCars'), e => { const b = e?.target.closest?.('[data-k]'); if (b) choose(b.dataset.k); }); gestures();
   addEventListener('keydown', e => { if (e.code === 'Escape' && sheet) shut(); });
 
@@ -175,7 +183,7 @@ export function createHub(game, { car, save, sound, haptics, go, fit, credits })
     /* Nach jedem Kartenwechsel, sobald das Auto steht */
     enter() {
       document.body.classList.toggle('home', map.home === true); shades = {}; stage.models = game.world.models; stage.shade = game.world.shade; for (const k in parked) delete parked[k]; hauled = null; rinse = 0;
-      if (map.home) { arrange(); setView(true); look(game.world.camera, 0); clock = 0; } else { view = false; shut(); document.body.classList.remove('view'); sound.setScene(false, false); }
+      if (map.home) { arrange(); if (save.wood.stock) toast('Dein Holz liegt am Sägewerk bereit zum Verkauf', 4500); setView(true); look(game.world.camera, 0); clock = 0; } else { view = false; shut(); document.body.classList.remove('view'); sound.setScene(false, false); }
     },
     tour() { opened = performance.now(); show('tour'); },
     /* Ansicht: Auto kurz nachfedern lassen, danach bewegt sich nur noch die Kamera. Liefert, ob sich etwas im Bild geändert hat, das Schatten wirft */
