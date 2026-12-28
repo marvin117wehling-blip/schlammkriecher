@@ -3,18 +3,20 @@
    Feste Töpfe. Alle Zahlen liegen in einmal angelegten Feldern, lebende Partikel
    stehen immer vorn (0 … n − 1), ein voller Topf nimmt einfach nichts mehr an.
    ===================================================================== */
+import { STACK } from './ural.js';
 import { CARS, clamp, lerp, rgb } from './config.js';
 import { map } from './maps.js';
 
 export const MUD_MAX = 110, SMOKE_MAX = 24, SPRAY_MAX = 150;
 /* Anteil der Partikel je Qualitätsstufe (level in main.js) */
 const LEVELS = [{ mud: 1, smoke: 1, spray: 1 }, { mud: 0.45, smoke: 0.5, spray: 0.5 }, { mud: 0, smoke: 0, spray: 0.2 }];
-/* Auspuffende im Fahrzeugmodell: hinten rechts, knapp über dem Unterboden */
+/* Auspuffende im Fahrzeugmodell: hinten rechts, knapp über dem Unterboden. Beim Lastwagen das Rohr hinter dem Fahrerhaus, es bläst nach oben */
 export function tailpipe(key) {
+  if (key === 'ural') return STACK;
   const s = CARS[key], zr = -s.wheelBase * s.frontShare;
   return key === 'starter' ? [-0.48, s.clear - s.comH + 0.09, zr - 0.6] : [-0.55, s.clear - s.comH + 0.14, zr - 0.76];
 }
-const TAIL = { starter: tailpipe('starter'), fourby: tailpipe('fourby') };
+const TAIL = { starter: tailpipe('starter'), fourby: tailpipe('fourby'), ural: tailpipe('ural') };
 const WET = rgb(0x32281d), DUST = rgb(0x786850);
 
 const SMOKE_VERT = `
@@ -63,7 +65,7 @@ export function createEffects(THREE, scene, water = false) {
     life[i] = life[l]; size[i] = size[l]; ang[i] = ang[l]; spin[i] = spin[l]; yaw[i] = yaw[l]; clods.instanceColor.needsUpdate = true;
   }
   function stepMud(car, dt) {
-    for (let n = 0; n < 4 && q.mud > 0; n++) {
+    for (let n = 0; n < car.wheels.length && q.mud > 0; n++) {
       const w = car.wheels[n]; if (w.N < 50) continue;
       // Im Schlamm je nach Schlupf und Einsinktiefe, auf festem Boden nur ein paar Krümel bei starkem Durchdrehen
       const slip = Math.abs(w.vs || 0), power = Math.min(6, w.spray + (1 - w.mud) * Math.max(0, slip - 1) * 0.6), deep = clamp(w.sink / 0.25, 0, 1);
@@ -87,9 +89,9 @@ export function createEffects(THREE, scene, water = false) {
 
   function puff(car, strength) {
     if (nSmoke >= SMOKE_MAX * q.smoke) return;
-    const i = nSmoke++, k = i * 3, m = car.m, p = car.p, v = car.v, [x, y, z] = TAIL[car.key], out = 0.4 + 0.5 * strength;
+    const i = nSmoke++, k = i * 3, m = car.m, p = car.p, v = car.v, [x, y, z] = TAIL[car.key], out = 0.4 + 0.5 * strength, high = y > 0.5;
     sp[k] = p[0] + m[0] * x + m[1] * y + m[2] * z; sp[k + 1] = p[1] + m[3] * x + m[4] * y + m[5] * z; sp[k + 2] = p[2] + m[6] * x + m[7] * y + m[8] * z;
-    sv[k] = v[0] - m[2] * out + (Math.random() - 0.5) * 0.25; sv[k + 1] = v[1] - m[5] * out + 0.35 + Math.random() * 0.35; sv[k + 2] = v[2] - m[8] * out + (Math.random() - 0.5) * 0.25;
+    sv[k] = v[0] - m[2] * out + (Math.random() - 0.5) * 0.25; sv[k + 1] = v[1] - m[5] * out + 0.35 + Math.random() * 0.35 + (high ? out : 0); sv[k + 2] = v[2] - m[8] * out + (Math.random() - 0.5) * 0.25;
     age[i] = 0; dark[i] = 0.12 + 0.18 * strength;
   }
   function stepSmoke(car, dt) {

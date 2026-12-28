@@ -18,6 +18,7 @@ console.log('Grundwerte');
 const part = (o, ref) => Object.keys(ref).every(k => same(o[k], ref[k]));
 check(part(buildSpec('starter'), CARS.starter) && part(buildSpec('starter', { ...NEW, air: 2 }), CARS.starter), 'Starter ab Werk entspricht CARS.starter');
 check(part(buildSpec('fourby'), CARS.fourby) && part(buildSpec('fourby', FULL.fourby), CARS.fourby), '4x4 im Vollausbau entspricht CARS.fourby');
+check(part(buildSpec('ural'), CARS.ural) && part(buildSpec('ural', FULL.ural), CARS.ural), '6x6 im Vollausbau entspricht CARS.ural');
 check(same(buildWinch(), WINCH) && same(buildWinch({ winch: 1 }), WINCH), 'verstärkte Winde entspricht WINCH');
 check(PAY.cp.length === T.CHECKPOINTS.length, 'jeder Checkpoint hat eine Belohnung');
 for (const key in SHOP) check([...CAR_PARTS.map(p => SHOP[key][p]), ...Object.values(SHARED)].every(l => !l[0].price && l.slice(1).every(s => s.price > 0)), `${key}: Stufe 0 ist gratis, alle anderen haben einen Preis`);
@@ -70,6 +71,21 @@ console.log('Karten');
   m.setSandbox(true); check(m.map === 'taiga' && m.reach(3, true) === 0 && m.setMap('forst'), 'Sandbox: Karte frei wählbar, ohne Verdienst'); m.setSandbox(false); check(m.map === 'forst' && m.data.maps.taiga.goals === 1, 'Sandbox aus: Fahrten unberührt');
 }
 
+console.log('Dreiachser');
+{
+  const lkw = SHOP.ural, full2 = PAYS.taiga.cp.reduce((a, b) => a + b) + PAYS.taiga.goal, heavy = full2 + cargoBonus(PAYS.taiga, 'heavy'), extra = CAR_PARTS.reduce((b, q) => b + lkw[q].reduce((d, s) => d + (s.price || 0), 0), 0);
+  check(lkw.price >= 2200 && lkw.price <= 2800 && lkw.price > SHOP.fourby.price * 2 && Math.ceil(lkw.price / heavy) >= 3 && Math.ceil(lkw.price / full) <= 12, 'Langzeitziel ohne endloses Fahren', `${lkw.price} Cr = ${Math.ceil(lkw.price / heavy)} Fahrten Taiga mit schwerem Holz oder ${Math.ceil(lkw.price / full)} leere Forstweg-Fahrten, Teile zusammen ${extra} Cr`);
+  // Wörtliche Stände der Fassung ohne Dreiachser: Laden und Speichern ändert kein Zeichen
+  const old = '{"v":1,"credits":3120,"car":"fourby","cars":{"starter":{"own":{"tyre":2,"lift":1,"drive":2,"low":1},"fit":{"tyre":1,"lift":1,"drive":0,"low":1}},"fourby":{"own":{"tyre":1,"lift":1,"drive":1,"low":0},"fit":{"tyre":1,"lift":0,"drive":1,"low":0}}},"shared":{"own":{"air":2,"winch":1},"fit":{"air":1,"winch":1}},"cargo":"heavy","map":"taiga","maps":{"taiga":{"paid":[1,1,0,0,0,0],"best":4,"goals":3}},"paid":[1,1,1,0,0,0,0],"best":7,"goals":12}';
+  const st = new Store({ [KEY]: old }), m = new Progress(st); check(same(m.data, JSON.parse(old)) && !m.notice && !(KEY + '.defekt' in st.o) && !m.data.cars.ural && m.map === 'taiga' && m.cargo === 'heavy', 'alter Spielstand: Credits, Teile, Karte und Ladung unverändert, der LKW ist noch nicht gekauft');
+  check(!m.useCar('ural') && m.buyCar('ural') && !m.buyCar('ural') && m.credits === 3120 - lkw.price && m.car === 'ural' && same(m.loadout(), { ...NEW, air: 1, winch: 1 }), 'Kauf zieht den Preis genau einmal ab, ab Werk ausgestattet, Kompressor und Winde gelten sofort', `${m.credits} Cr übrig`);
+  check(m.buy('drive', 1) && !m.buy('tyre', 2) && m.fitted('drive') === 1 && !m.buy('low', 1), 'Teile der Reihe nach'); const re = new Progress(st); check(re.car === 'ural' && re.owned('drive') === 1 && same({ ...re.data.cars, ural: 0 }, { ...JSON.parse(old).cars, ural: 0 }), 'nach dem Neuladen noch da, die anderen Autos unberührt');
+  const back = new Progress(new Store()); check(back.importText(re.exportText()) && same(back.data, re.data), 'Text-Backup nimmt den LKW mit'); re.setSandbox(true); check(re.useCar('ural') && same(re.loadout(), FULL.ural) && re.useCar('fourby') && same(re.loadout(), FULL.fourby), 'Sandbox: LKW voll ausgebaut'); re.setSandbox(false); check(re.car === 'ural' && re.fitted('drive') === 1 && re.credits === m.credits, 'Sandbox aus: eigener Stand wieder da');
+  const first = new Progress(new Store()); first.setSandbox(true); check(first.useCar('ural') && first.useCar('starter') && first.setCargo('heavy'), 'Sandbox geht auch ohne eigenen LKW'); first.setSandbox(false); check(first.car === 'starter' && !first.data.cars.ural, 'danach gehört er einem nicht');
+  const rise6 = Math.round((CARS.ural.clear - buildSpec('ural', NEW).clear) * 100); check(lkw.lift[1].info.includes(`+${rise6} cm Bodenfreiheit`) && lkw.lift[1].info.includes(`+${Math.round((CARS.ural.travel - buildSpec('ural', NEW).travel) * 100)} cm Federweg`), 'Text zum Blattfeder-Paket stimmt mit der Physik überein');
+  check(normalize({ car: 'ural' }).car === 'starter' && normalize({ cars: { ural: { own: { drive: 9 }, fit: { drive: 5 } } }, car: 'ural' }).cars.ural.fit.drive === 2, 'nicht gekaufter LKW lässt sich nicht laden, unsinnige Stufen werden zurechtgerückt');
+}
+
 console.log('Speicherstand');
 const snap = JSON.stringify(p.data); check(JSON.stringify(new Progress(store).data) === snap, 'Neuladen liefert denselben Stand');
 const text = p.exportText(), other = new Progress(new Store());
@@ -118,7 +134,7 @@ const pulls = [0, 1].map(w => {
 check(!pulls[0].near && pulls[1].near && Math.abs(pulls[1].max / (WINCH.pull * CARS.starter.mass * G) - 1) < 0.02 && pulls[0].max < pulls[1].max * 0.85, 'Winde: verstärkt reicht weiter und zieht stärker', pulls.map(v => Math.round(v.max) + ' N').join(' → '));
 { // Umbau an Ort und Stelle, auch im Schlamm und am Hang
   let worst = 0; for (const z of [0, 53, 97, 190, 255, 322]) { const mud = new MudField(T.MUD_TILES), car = new Vehicle(mud, obstacles, anchors); car.setCar('starter', NEW); car.place(T.pathX(z), z, T.pathYaw(z)); for (let n = 0; n < 480; n++) car.step(STEP);
-    for (const [key, fit] of [['starter', { ...NEW, lift: 1 }], ['fourby', FULL.fourby], ['starter', NEW]]) { const x0 = car.p[0], z1 = car.p[2]; car.refit(key, fit); for (let n = 0; n < 480; n++) car.step(STEP); worst = Math.max(worst, Math.hypot(car.p[0] - x0, car.p[2] - z1), 1 - car.m[4]); if (!Number.isFinite(car.p[1])) worst = 99; } }
+    for (const [key, fit] of [['starter', { ...NEW, lift: 1 }], ['fourby', FULL.fourby], ['ural', FULL.ural], ['starter', NEW]]) { const x0 = car.p[0], z1 = car.p[2]; car.refit(key, fit); for (let n = 0; n < 480; n++) car.step(STEP); worst = Math.max(worst, Math.hypot(car.p[0] - x0, car.p[2] - z1), 1 - car.m[4]); if (!Number.isFinite(car.p[1])) worst = 99; } }
   check(worst < 0.4, 'Umbau mitten auf der Strecke: Auto bleibt ruhig stehen', `größter Versatz ${(worst * 100).toFixed(0)} cm`);
 }
 check(!/innerHTML|document|window/.test(readFileSync(new URL('../js/progress.js', import.meta.url), 'utf8')), 'progress.js kommt ohne DOM aus');

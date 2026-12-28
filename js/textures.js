@@ -296,6 +296,17 @@ export const SHEETS = {
     }
     return { detail: im };
   },
+  /* Dreiachser: langer Wagenboden, sechs Flecken an den Reifen (v = 1 ist vorn). Größe der Fläche siehe makeContact in vehicles.js */
+  tandem() {
+    const S = 128, im = image(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = Math.abs((x + 0.5) / S * 2 - 1), q = (y + 0.5) / S * 2 - 1, d = Math.hypot(Math.max(0, u - 0.42) / 0.46, Math.max(0, Math.abs(q) - 0.74) / 0.24); let w = 9;
+      for (const v of [0.608, -0.25, -0.63]) w = Math.min(w, Math.hypot((u - 0.596) / 0.17, (q - v) / 0.125));
+      const t = Math.max(0.72 * (1 - smooth(0, 1, d)), 1 - smooth(0.35, 1.35, w)) * (1 - smooth(0.88, 1, Math.max(u, Math.abs(q)))) * 255, k = (y * S + x) * 4;
+      im.data[k] = im.data[k + 1] = im.data[k + 2] = t;
+    }
+    return { detail: im };
+  },
   /* Dasselbe für den Einachs-Anhänger: Ladefläche, vorn die schmale Deichsel, zwei Flecken an der Achse (v = 1 ist vorn) */
   axle() {
     const S = 128, im = image(S, S);
@@ -317,8 +328,8 @@ function pebbles(S, rnd, count, r0, r1, C, h, r, tones) {
 
 /* ---------- Übergabe an Three.js ---------- */
 /* Erst rechnen, wenn eine Karte sie braucht: der Forstweg startet dadurch so schnell wie bisher */
-const LATER = ['birch'];
-export const NO_TILE = { contact: true, axle: true, cut: true, foliage: true };
+const LATER = ['birch', 'tandem'];
+export const NO_TILE = { contact: true, tandem: true, axle: true, cut: true, foliage: true };
 /* Anisotropie je Qualitätsstufe [Farbe, Detail], zusätzlich durch die GPU begrenzt */
 const ANISO = [[4, 2], [2, 1], [1, 1]];
 export function createTextures(THREE, renderer) {

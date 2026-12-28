@@ -29,6 +29,16 @@ export const CARS = {
     k: [27000, 26000], c: [2700, 2600], arb: 2500, travel: 0.27, steer: 0.58,
     torque: 1900, power: 62000, vmax: 9.5, brake: 2600, canLow: true, canLock: true,
     muDirt: 0.84, muMud: 0.60, fade: 0.22, digMul: 1.15, tread: 1, size: [1.74, 3.9, 1.85]
+  },
+  /* Dreiachser: wheelBase reicht bis zur Mitte der Tandemachse, tandem = Abstand der beiden Hinterachsen, frontShare gilt ebenso.
+     swing = Ausschlag des Balanciers (m), turn = Lenktempo (rad/s), hoops = Kreise für Hindernisse, sill = Reihen am Unterboden, driveMin 1 = Allrad fest, ford = Wattiefe, ab der die Anzeige warnt (m),
+     hold = Tempo, unter dem die Bremse ohne Gas von selbst hält (m/s, sonst 0,2) */
+  ural: {
+    label: 'Taiga 6x6', mass: 4200, comH: 0.98, clear: 0.40, wheelBase: 3.3, tandem: 1.2, frontShare: 0.42, track: 1.62,
+    R: 0.52, W: 0.36, contact: [0.32, 0.46], bar: ['2,4 bar', '0,9 bar'],
+    k: [76000, 60000], c: [6000, 4200], arb: 7000, travel: 0.31, swing: 0.12, steer: 0.47, turn: 0.72,
+    torque: 5400, power: 92000, vmax: 7.6, brake: 5600, canLow: true, canLock: true, driveMin: 1, hoops: 5, sill: 7, ford: 1.0, hold: 0.5,
+    muDirt: 0.84, muMud: 0.62, fade: 0.20, digMul: 1.1, tread: 1, size: [2.02, 5.6, 2.32]
   }
 };
 
@@ -43,7 +53,7 @@ export const WINCH = {
   k: 40000, c: 6000,  // N/m und Ns/m – Dehnung und Dämpfung des Seils
   rampUp: 0.9,        // s – bis die volle Zugkraft anliegt
   rampDown: 0.12,     // s – bis nach dem Loslassen keine Kraft mehr da ist
-  mount: { starter: [-0.10, 0.74], fourby: [-0.19, 0.84] }   // Abschlepppunkt: Höhe zum Schwerpunkt, Abstand vor der Vorderachse
+  mount: { starter: [-0.10, 0.74], fourby: [-0.19, 0.84], ural: [-0.36, 0.90] }   // Abschlepppunkt: Höhe zum Schwerpunkt, Abstand vor der Vorderachse
 };
 
 /* ---------- Ladung: wählbar in der Garage, der Bonus kommt nur mit angekuppeltem Anhänger an der Hütte dazu ----------
@@ -55,7 +65,7 @@ export const CARGO = {
 };
 /* Der Anhänger selbst, für beide Ladungen gleich. Längen ab Kugelkopf nach hinten. */
 export const TRAILER = {
-  hitch: { starter: [-0.13, 0.72], fourby: [-0.26, 0.81] },   // Kugelkopf am Auto: Höhe zum Schwerpunkt, Abstand hinter der Hinterachse
+  hitch: { starter: [-0.13, 0.72], fourby: [-0.26, 0.81], ural: [-0.51, 0.86] },   // Kugelkopf am Auto: Höhe zum Schwerpunkt, Abstand hinter der letzten Achse
   coupler: 0.44,      // m – Höhe der Kupplung am gerade stehenden Anhänger
   axle: 2.15, com: 2.0,   // m – Achse und Schwerpunkt. Der Schwerpunkt liegt davor, daraus entstehen rund 7 % Stützlast
   track: 1.5, R: 0.33, W: 0.17, contact: 0.17, travel: 0.17, clear: 0.37,   // schmale, hart gepumpte Reifen, gekröpfte Achse
@@ -79,8 +89,8 @@ export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); r
    Garage: Ausbaustufen, Preise und Verdienst.
    CARS, TUNE und WINCH bleiben unangetastet. Eine Stufe überschreibt nur die Werte in "set":
    - CARS.starter ist der Starter ab Werk, seine Stufen gehen von dort nach oben.
-   - CARS.fourby und WINCH sind der VOLLE Ausbau. Der 4x4 ab Werk und die Start-Winde liegen
-     darunter, ihre letzte Stufe hat ein leeres "set" und ergibt genau CARS.fourby bzw. WINCH.
+   - CARS.fourby, CARS.ural und WINCH sind der VOLLE Ausbau. Beide ab Werk und die Start-Winde liegen
+     darunter, ihre letzte Stufe hat ein leeres "set" und ergibt genau CARS bzw. WINCH.
    Stufe 0 ist immer ab Werk dabei. Gekauft wird der Reihe nach, eingebaut werden darf jede eigene Stufe.
    ===================================================================== */
 const ALL_TERRAIN = { muDirt: 0.79, muMud: 0.50, fade: 0.42, digMul: 1.06, tread: 0.5 };
@@ -124,6 +134,23 @@ export const SHOP = {
       { name: 'Sperren', price: 360, info: 'Alle Räder drehen gleich schnell, auch wenn eines in der Luft hängt', set: { driveMax: 2 } }
     ],
     low: [{ name: 'Low-Range', info: 'Kriechgang mit 2,5-facher Kraft, ab Werk dabei' }]
+  },
+  ural: {
+    price: 2500, rear: true, info: 'Schwerer Dreiachser: 6x6 und Low-Range ab Werk, weiter Wendekreis',
+    tyre: [
+      { name: 'Taiga-Ballonreifen', info: 'Breit und weich, trägt gut, im tiefen Torf am Limit', set: { muDirt: 0.81, muMud: 0.55, fade: 0.34, digMul: 1.02, tread: 0.5 } },
+      { name: 'Moor-Stollen', price: 480, info: 'Tiefe Stollen für Torf und Lehm, reinigen sich beim Drehen selbst', set: {} }
+    ],
+    lift: [
+      { name: 'Serien-Blattfedern', info: '34 cm Bodenfreiheit', set: { clear: 0.34, comH: 0.92, travel: 0.26, swing: 0.10 } },
+      { name: 'Blattfeder-Paket', price: 440, info: '+6 cm Bodenfreiheit, +5 cm Federweg, Tandem pendelt weiter', set: {} }
+    ],
+    drive: [
+      { name: '6x6, offen', info: 'Alle drei Achsen ziehen fest, Achsdiffs offen', set: { driveMax: 1, canLock: false } },
+      { name: 'Tandemsperre', price: 300, info: 'Sperrt die vier Hinterräder, vorn lenkt er frei', set: { driveMax: 2, rearLock: true } },
+      { name: 'Volle Achssperren', price: 380, info: 'Alle sechs Räder drehen gleich schnell', set: { driveMax: 2 } }
+    ],
+    low: [{ name: 'Low-Range', info: 'Kriechgang mit 2,5-facher Kraft, ab Werk dabei' }]
   }
 };
 /* Gilt für alle Fahrzeuge. air: Anteil auf dem Weg vom Straßen- zum Geländedruck aus CARS (bar, contact) */
@@ -139,7 +166,7 @@ export const SHARED = {
   ]
 };
 /* Ausbau, der genau CARS und WINCH entspricht (Vorgabe ohne Garage, z. B. in tests/strecke.mjs, und Sandbox) */
-export const FULL = { starter: { tyre: 0, lift: 0, drive: 0, low: 0, air: 2, winch: 1 }, fourby: { tyre: 1, lift: 1, drive: 1, low: 0, air: 2, winch: 1 } };
+export const FULL = { starter: { tyre: 0, lift: 0, drive: 0, low: 0, air: 2, winch: 1 }, fourby: { tyre: 1, lift: 1, drive: 1, low: 0, air: 2, winch: 1 }, ural: { tyre: 1, lift: 1, drive: 2, low: 0, air: 2, winch: 1 } };
 /* Fahrzeugwerte aus Grundwerten + eingebauten Stufen. Nur beim Umbau aufrufen, nicht in der Hauptschleife. */
 export function buildSpec(key, fit = FULL[key]) {
   const s = { ...CARS[key], rear: SHOP[key].rear, air: SHARED.air[fit.air].air };

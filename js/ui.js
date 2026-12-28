@@ -82,13 +82,17 @@ function initCamGestures() {
   for (const n of UP) v.addEventListener(n, e => { if (e.pointerId === id) id = null; });
   releasers.push(() => { id = null; });
 }
-export function snapCam(car) { cam.yaw = car.yaw(); cam.off = 0; cam.x = NaN; hang = car.trailer.on ? 1 : 0; }
+export function snapCam(car) { cam.yaw = car.yaw(); cam.off = 0; cam.x = NaN; hang = car.trailer.on ? 1 : 0; bulk = bulkOf(car); }
 /* Seitlicher Versatz: erste Wahl schräg hinten links (beide linken Räder und die Spur sind sichtbar), in engen Passagen schmaler */
 const SIDES = [2.9, 2.1, 0.5, -1.5];
 let camSide = 2.9, camNear = 1, sideNow = 0, freeT = 0;
 /* 0 = Leerfahrt, 1 = Anhänger dran: Kamera weiter hinten, etwas höher und mittiger, Blick auf Heck und Deichsel statt vor das Auto */
 const HANG = { far: 2.7, up: 0.7, back: 2.1, side: 0.35, top: 4 };
 let hang = 0;
+/* 0 = Starter und 4x4, 1 = Dreiachser: Abstand, Höhe und Versatz wachsen mit Länge und Höhe des Autos, beim Umsteigen gleitend */
+const BULK = { far: 2.4, up: 0.45, side: -0.1, back: 0.5, hang: 0.7, tail: 0.6, top: 2.7 };
+let bulk = 0;
+const bulkOf = car => clamp((car.spec.size[1] - 3.9) / 1.7, 0, 1);
 /* Um so viel muss die Kamera (x, y, z) steigen, damit ihr Blick auf das Ziel nicht durch Gelände läuft */
 function groundLift(x, y, z, tx, ty, tz) {
   let up = hardHeight(x, z) + 0.7 - y;
@@ -104,9 +108,10 @@ function viewFree(car, side, dist, fx, fz, h) {
 export function moveCam(camera, car, dt) {
   const y = car.yaw(); let d = y - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); cam.yaw += d * (1 - Math.exp(-dt * 1.7));
   const to = car.trailer.on ? 1 : 0; hang = Math.abs(to - hang) < 0.001 ? to : hang + (to - hang) * (1 - Math.exp(-dt * 1.5));
-  const a = cam.yaw + cam.off, far = (innerWidth > innerHeight ? 5.0 : 7.2) + HANG.far * hang, fx = Math.sin(a), fz = Math.cos(a), p = car.p, mid = 1 - HANG.side * hang, snap = Number.isNaN(cam.x);
+  const size = bulkOf(car); bulk = Math.abs(size - bulk) < 0.001 ? size : bulk + (size - bulk) * (1 - Math.exp(-dt * 1.5));
+  const a = cam.yaw + cam.off, far = (innerWidth > innerHeight ? 5.0 : 7.2) + HANG.far * hang + (BULK.far + BULK.hang * hang) * bulk, fx = Math.sin(a), fz = Math.cos(a), p = car.p, mid = 1 - HANG.side * hang + BULK.side * bulk, snap = Number.isNaN(cam.x);
   // Nach innen rückt die Kamera sofort, nach außen erst, wenn dort eine Weile frei ist – sonst pendelt sie von Stamm zu Stamm
-  const h0 = 1.3 + HANG.up * hang + cam.pitch * 5; let n = 0; while (n < SIDES.length && !viewFree(car, SIDES[n] * mid, far, fx, fz, h0)) n++;
+  const h0 = 1.3 + HANG.up * hang + BULK.up * bulk + cam.pitch * 5; let n = 0; while (n < SIDES.length && !viewFree(car, SIDES[n] * mid, far, fx, fz, h0)) n++;
   const shut = n === SIDES.length;
   if (shut) n = 2;                                                          // alles verstellt: dicht und hoch hinter das Auto
   freeT = n < sideNow ? freeT + dt : 0;
@@ -115,13 +120,14 @@ export function moveCam(camera, car, dt) {
   camSide += (SIDES[sideNow] * mid - camSide) * ks; camNear += (1 - 0.14 * tight - camNear) * ks;
   const dist = far * (camNear + (1 - camNear) * 0.8 * hang), side = camSide, x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side;
   let yy = p[1] + h0 + (1 - camNear) * (14 - 5 * hang);                                 // näher heran heißt auch höher: Blick von oben in die Rillen
-  if (hang > 0) yy -= Math.max(0, yy - hardHeight(x, z) - HANG.top) * hang;   // bergauf liegt der Boden weiter hinten tiefer: nicht in die Zweige steigen
+  if (hang > 0) yy -= Math.max(0, yy - hardHeight(x, z) - HANG.top - BULK.up * bulk) * hang;   // bergauf liegt der Boden weiter hinten tiefer: nicht in die Zweige steigen
+  if (bulk > 0) yy -= Math.max(0, yy - hardHeight(x, z) - BULK.top) * bulk;                // unter den Zweigen bleiben
   yy += Math.min(3, groundLift(x, yy, z, p[0], p[1] + 0.2, p[2]));
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.2), kt = snap ? 1 : 1 - Math.exp(-dt * 7);
   if (snap) { cam.x = x; cam.y = yy; cam.z = z; }
   cam.x += (x - cam.x) * k; cam.y += (yy - cam.y) * k; cam.z += (z - cam.z) * k;
   cam.y = Math.max(cam.y, hardHeight(cam.x, cam.z) + 0.45);
-  const aim = 0.5 - (HANG.back + (1 - camNear) * 13) * hang;                 // Blick von oben: noch weiter nach hinten, damit die Anhängerräder im Bild bleiben
+  const aim = 0.5 - (HANG.back + (1 - camNear) * 13 + BULK.tail * bulk) * hang - BULK.back * bulk;                 // Blick von oben: noch weiter nach hinten, damit die Anhängerräder im Bild bleiben
   const sag = car.trailer.on && aim < 0 ? (car.trailer.p[1] - p[1]) * Math.min(1, -aim / 2.6) : 0;   // am Hang mit dem Anhänger tiefer oder höher zielen
   cam.tx += (p[0] + fx * aim - cam.tx) * kt; cam.ty += (p[1] - 0.12 + sag - cam.ty) * kt; cam.tz += (p[2] + fz * aim - cam.tz) * kt;
   camera.position.set(cam.x, cam.y, cam.z); camera.lookAt(cam.tx, cam.ty, cam.tz);
@@ -149,7 +155,7 @@ export function hud(car) {
   winchHud(car);
   const t = car.trailer; $('haul').hidden = !t.on; if (t.on) $('haulTxt').textContent = CARGO[t.key].label + (free ? '' : ` · +${cargoBonus(map.pay, t.key)} Cr`);
   // Wattiefe nur, wenn es wirklich tief wird. Zwei Schwellen, damit die Zeile am Ufer nicht flackert
-  const deep = $('wade'), hide = car.wade < (deep.hidden ? 0.3 : 0.22); deep.hidden = hide; if (!hide) { $('wadeV').textContent = car.wade.toFixed(1).replace('.', ',') + ' m'; deep.classList.toggle('deep', car.wade > 0.65); }
+  const deep = $('wade'), hide = car.wade < (deep.hidden ? 0.3 : 0.22); deep.hidden = hide; if (!hide) { $('wadeV').textContent = car.wade.toFixed(1).replace('.', ',') + ' m'; deep.classList.toggle('deep', car.wade > (car.spec.ford || 0.65)); }
   const clog = Math.max(...car.wheels.map(w => w.clog));
   $('note').textContent = car.winch.blocked ? 'Seil blockiert: ' + car.winch.blocked.kind : car.winch.load > 0.9 ? 'Winde am Limit, sanft Gas geben' : car.state === 2 ? (car.winch.anchor ? 'Winde ziehen' : 'Rückwärts oder mit Winde frei') : car.bellyLoad > 0.05 ? 'Unterboden schleift' : car.slip > 0.6 && car.sink > 0.03 ? 'Weniger Gas, Räder graben' : t.snag ? 'Anhänger streift: ' + t.snag.kind : Math.abs(t.bend) > 0.8 ? 'Anhänger steht quer' : clog > 0.55 && car.spec.tread < 1 ? 'Reifenprofil zugeschmiert' : '';
 }
@@ -329,7 +335,7 @@ export function initUI(game, { car, save, sound, haptics, onMap }) {
   const lockable = (el, open, txt, on, goal) => { label(el, open ? txt : goal, open && on, !open); el.classList.toggle('locked', !open); };
   function syncUI() {
     const s = car.spec, base = s.rear ? 'Heck' : 'Front';
-    lockable($('bDrive'), s.driveMax > 0, [base, '4WD', 'Sperre'][car.drive], car.drive > 0, 'Allrad');
+    lockable($('bDrive'), s.driveMax > 0, [base, s.tandem ? '6x6' : '4WD', 'Sperre'][car.drive], car.drive > 0, 'Allrad');
     lockable($('bLow'), s.canLow, car.low ? 'Low' : 'Normal', car.low, 'Low');
     lockable($('bTyre'), s.air > 0, s.bar[car.aired], car.aired, 'Luft ab');
     showCredits(save);
@@ -360,6 +366,10 @@ export function initUI(game, { car, save, sound, haptics, onMap }) {
   tap($('bGarage'), openGarage);
   tap($('bDrive'), () => {
     const s = car.spec; if (!s.driveMax) return toast('Nur Frontantrieb. ' + hint('drive'), 3500);
+    if (s.driveMin) {                                        // Lastwagen: Allrad liegt fest an, geschaltet werden nur die Sperren
+      if (s.driveMax < 2) return toast('6x6 ist immer an. ' + hint('drive'), 3500);
+      car.drive = car.drive === 2 ? 1 : 2; syncUI(); return toast(car.drive === 1 ? '6x6, Achsdiffs offen' : s.rearLock ? '6x6, Tandem gesperrt. ' + hint('drive') : '6x6, alle Achsen gesperrt', 3000);
+    }
     car.drive = (car.drive + 1) % (s.driveMax + 1); syncUI();
     toast([s.rear ? 'Nur Heckantrieb' : 'Nur Frontantrieb', s.driveMax < 2 ? 'Allrad. ' + hint('drive') : 'Allrad, Achsdiffs offen', 'Allrad mit gesperrten Diffs'][car.drive]);
   });
