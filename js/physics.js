@@ -2,7 +2,7 @@
    Fahrphysik – komplett ohne Three.js: Federung, Radlast, Schlupf,
    Sperre, Low-Range, Bodenfreiheit, Seilwinde. Der Anhänger steht in trailer.js.
    ===================================================================== */
-import { TUNE, WINCH, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
+import { TUNE, CARS, WINCH, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
 import { Trailer } from './trailer.js';
 import { map } from './maps.js';
@@ -130,7 +130,7 @@ export class Vehicle {
   constructor(mud, obstacles, anchors) {
     this.mud = mud; this.obst = obstacles || []; this.winch = new Winch(); this.winch.setAnchors(anchors || []); this.trailer = new Trailer();
     this.p = [0, 1, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
-    this.m = new Float64Array(9); this.out = [0, 0];
+    this.m = new Float64Array(9); this.out = [0, 0]; this.F = [0, 0, 0]; this.T = [0, 0, 0];
     this.input = { gas: 0, brake: 0, steer: 0, winch: 0 };
     this.wade = 0; this.wet = 0; this.hull = [];          // Wassertiefe an den Rädern (m) und eingetauchter Anteil des Rumpfs, siehe water.js
     this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
@@ -139,27 +139,32 @@ export class Vehicle {
   /* fit = eingebaute Stufen { tyre, lift, drive, low, air, winch }, ohne Angabe gelten genau CARS und WINCH */
   setCar(key, fit) {
     const s = this.spec = buildSpec(key, fit); this.winchSpec = buildWinch(fit); this.key = key; this.winch.detach();
-    this.drive = Math.min(this.drive, s.driveMax);
+    this.drive = Math.max(s.driveMin || 0, Math.min(this.drive, s.driveMax));
     if (!s.canLow) this.low = false;
     if (!s.air) this.aired = 0;
-    const zf = s.wheelBase * (1 - s.frontShare), zr = zf - s.wheelBase, [w, l, h] = s.size;
+    /* Achsen von vorn nach hinten, je Achse links und rechts: Räder 0–3 beim Zweiachser, 0–5 beim Dreiachser.
+       Beim Tandem teilen sich beide Hinterachsen die Last. rearZ = letzte Achse, daran hängen Unterboden, Heck und Kugelkopf */
+    const axles = s.tandem ? 3 : 2, N = axles * 2, half = (s.tandem || 0) / 2, zf = s.wheelBase * (1 - s.frontShare), zm = zf - s.wheelBase, zr = this.rearZ = zm - half, [w, l, h] = s.size;
     this.I = [s.mass * (h * h + l * l) / 13, s.mass * (w * w + l * l) / 12, s.mass * (h * h + w * w) / 11];
     this.towY = WINCH.mount[key][0]; this.towZ = zf + WINCH.mount[key][1];
-    this.wheelI = 0.055 * s.mass * s.R * s.R / 2.6;
+    this.wheelI = 0.055 * s.mass * s.R * s.R / 2.6 * (4 / N);
+    this.firm = Math.max(1, s.mass / CARS.fourby.mass);    // Anschläge aus Stamm und Fels geben einem schweren Auto nicht weiter nach als einem leichten
     this.wheels = [];
-    for (let n = 0; n < 4; n++) {
+    for (let n = 0; n < N; n++) {
       const front = n < 2, left = n % 2 === 0;
-      const load = s.mass * G * (front ? s.frontShare : 1 - s.frontShare) / 2, k = s.k[front ? 0 : 1], sag = load / k;
+      const load = s.mass * G * (front ? s.frontShare : (1 - s.frontShare) / (axles - 1)) / 2, k = s.k[front ? 0 : 1], sag = load / k;
       const ay = 0.06, stat = ay + s.comH - s.R;
-      this.wheels.push({ front, left, ax: (left ? 1 : -1) * s.track / 2, ay, az: front ? zf : zr, k, c: s.c[front ? 0 : 1],
-        rest: stat + sag, minLen: Math.max(0.02, stat + sag - s.travel), load,
+      this.wheels.push({ front, left, ax: (left ? 1 : -1) * s.track / 2, ay, az: front ? zf : n < 4 ? zm + half : zr, k, c: s.c[front ? 0 : 1],
+        rest: stat + sag, minLen: Math.max(0.02, stat + sag - s.travel), load, stop: front ? 0.62 : 0.38 * (2 / (N - 2)), pair: null, lean: 0,
         len: stat, comp: sag, om: 0, rot: 0, dx: 0, dy: 0, gf: null, N: load, steer: 0,
         slipV: 0, sink: 0, mud: 0, wade: 0, clog: 0, spray: 0, wx: 0, wy: 0, wz: 0, gy: 0, fx: 0, fz: 1 });
     }
-    // Unterboden (15), Stoßfänger (4) und Dach (4)
-    this.pts = [];
+    if (axles > 2) for (let n = 2; n < N; n++) this.wheels[n].pair = this.wheels[n < 4 ? n + 2 : n - 2];   // Balancier: Vorder- und Hinterrad des Tandems auf derselben Seite
+    this.driven = [this.wheels.filter(w => w.front !== s.rear), this.wheels];   // Räder mit Antrieb ohne und mit Allrad
+    // Unterboden (15, beim Dreiachser 21), Stoßfänger (4) und Dach (4)
+    this.pts = []; const rows = s.sill || 5;
     const yb = -s.comH + s.clear, hw = s.track / 2 - s.W / 2 - 0.08;
-    for (let a = 0; a < 5; a++) for (let b = -1; b <= 1; b++) this.pts.push({ x: b * hw, y: yb, z: lerp(zr + 0.1, zf - 0.05, a / 4), belly: true, pen: 0 });
+    for (let a = 0; a < rows; a++) for (let b = -1; b <= 1; b++) this.pts.push({ x: b * hw, y: yb, z: lerp(zr + 0.1, zf - 0.05, a / (rows - 1)), belly: true, pen: 0 });
     for (const e of [-1, 1]) for (const b of [-1, 1]) {
       this.pts.push({ x: b * (w / 2 - 0.1), y: yb + 0.12, z: e > 0 ? zf + s.R + 0.33 : zr - s.R - 0.25, belly: false, pen: 0 });
       this.pts.push({ x: b * (w / 2 - 0.25), y: h - s.comH, z: e * 0.7 - 0.35, belly: false, pen: 0 });
@@ -179,7 +184,7 @@ export class Vehicle {
     this.setCar(key, fit);
     const up = this.spec.comH - h; this.p[0] += m[1] * up; this.p[1] += m[4] * up; this.p[2] += m[7] * up;
     this.v.fill(0); this.w.fill(0);
-    if (same && this.spec.tread === tread) for (let n = 0; n < 4; n++) this.wheels[n].clog = old[n].clog;
+    if (same && this.spec.tread === tread) for (let n = 0; n < old.length; n++) this.wheels[n].clog = old[n].clog;
     if (this.trailer.on) this.trailer.align(this, this.trailer.yaw());
   }
   /* Ladung aus CARGO ankuppeln (gerade hinter dem Auto), 'none' kuppelt ab */
@@ -191,7 +196,7 @@ export class Vehicle {
     const s = this.spec; let top = -9; this.winch.detach();
     for (const w of this.wheels) {
       const cx = x + w.ax * Math.cos(yaw) + w.az * Math.sin(yaw), cz = z - w.ax * Math.sin(yaw) + w.az * Math.cos(yaw);
-      top = Math.max(top, this.surface(cx, cz)); w.om = w.dx = w.dy = w.slipV = 0; w.gf = null;
+      top = Math.max(top, this.surface(cx, cz)); w.om = w.dx = w.dy = w.slipV = w.lean = 0; w.gf = null;
     }
     this.p = [x, top + s.comH + 0.04, z]; this.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
     this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.rev = 0; this.revT = 0; this.stuckT = 0; this.state = 0; this.wade = 0; this.wet = 0;
@@ -211,15 +216,24 @@ export class Vehicle {
     this.T[0] += ry * fz - rz * fy; this.T[1] += rz * fx - rx * fz; this.T[2] += rx * fy - ry * fx;
   }
 
+  /* Dreiachser: alle Achsen hängen am selben Strang. Offen (1) dürfen sich nur links und rechts unterscheiden,
+     gesperrt (2) drehen die vier Hinterräder gleich, mit voller Sperre auch die vorderen */
+  couple(ws, N) {
+    let o = 0; for (let n = 0; n < N; n++) o += ws[n].om / N;
+    for (let n = 0; n < N; n += 2) {
+      const l = ws[n], r = ws[n + 1], d = this.drive === 2 && (n > 0 || !this.spec.rearLock) ? 0 : (l.om - r.om) / 2; l.om = o + d; r.om = o - d;
+    }
+  }
+
   step(dt) {
     const s = this.spec, m = this.m, p = this.p, v = this.v, W = this.w, mud = this.mud, inp = this.input;
-    this.F = [0, -s.mass * G, 0]; this.T = [0, 0, 0];
+    this.F[0] = 0; this.F[1] = -s.mass * G; this.F[2] = 0; this.T[0] = this.T[1] = this.T[2] = 0;
     const ux = m[1], uy = m[4], uz = m[7];
     const vf = v[0] * m[2] + v[1] * m[5] + v[2] * m[8];
     this.speed = vf;
 
     /* --- Lenkung: träge, bei Tempo weniger Einschlag --- */
-    const stMax = s.steer / (1 + 0.05 * vf * vf * 0.35), want = inp.steer * stMax, rate = (inp.steer ? 1.3 : 2.2) * dt;
+    const stMax = s.steer / (1 + 0.05 * vf * vf * 0.35), want = inp.steer * stMax, rate = (s.turn ? (inp.steer ? 1 : 1.7) * s.turn : inp.steer ? 1.3 : 2.2) * dt;
     this.steer += clamp(want - this.steer, -rate, rate);
 
     /* --- Bremse / Rückwärts: erst anhalten, dann nach kurzer Pause rückwärts --- */
@@ -236,9 +250,9 @@ export class Vehicle {
     const dirDrive = this.rev > 0 ? -1 : 1, cmd = this.rev > 0 ? this.rev : thr;
 
     /* --- Antrieb: Pedal gibt Drehmoment UND Zieldrehzahl vor --- */
-    const ws = this.wheels, awd = this.drive > 0, driven = awd ? [0, 1, 2, 3] : s.rear ? [2, 3] : [0, 1];
+    const ws = this.wheels, N = ws.length, awd = this.drive > 0, driven = this.driven[awd ? 1 : 0];
     const ratio = this.low ? LOW_RATIO : 1, omMax = s.vmax / s.R / ratio;
-    let omC = 0; for (const i of driven) omC += ws[i].om; omC /= driven.length;
+    let omC = 0; for (const w of driven) omC += w.om; omC /= driven.length;
     let tq = 0;
     const omT = cmd * omMax, omD = omC * dirDrive;
     if (cmd > 0.01) {
@@ -251,11 +265,11 @@ export class Vehicle {
     tq = (tq - engBrake) * dirDrive;
 
     /* --- Räder --- */
-    const comp = [0, 0, 0, 0], grip = map.grip;
+    const grip = map.grip;
     const air = this.aired * s.air;                          // 0 = Straßendruck, 1 = voller Geländedruck
     let slipMax = 0, sinkMax = 0, wheelLoad = 0;
-    for (let i = 0; i < 4; i++) {
-      const w = ws[i];
+    for (let i = 0; i < N; i++) {
+      const w = ws[i], pull = awd || w.front !== s.rear;
       const ax = m[0] * w.ax + m[1] * w.ay + m[2] * w.az, ay = m[3] * w.ax + m[4] * w.ay + m[5] * w.az, az = m[6] * w.ax + m[7] * w.ay + m[8] * w.az;
       let cx = p[0] + ax - ux * w.len, cz = p[2] + az - uz * w.len;
       const st = w.steer = w.front ? this.steer : 0, sn = Math.sin(st), cs = Math.cos(st);
@@ -280,8 +294,11 @@ export class Vehicle {
       const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
 
       const raw = (p[1] + ay - w.gf - s.R / ny) / Math.max(0.3, uy);
-      const c = w.rest - raw, rateC = clamp((c - w.comp) / dt, -2.5, 2.5); w.comp = c; comp[i] = c;
+      let c = w.rest - raw; const rateC = clamp((c - w.comp) / dt, -2.5, 2.5); w.comp = c;
       w.len = clamp(raw, w.minLen, w.rest);
+      if (w.pair) {                                          // Balancier gleicht die Last der Tandemräder aus: das entlastete Rad senkt sich, bis beide tragen
+        w.lean = clamp((w.pair.comp - c) / 2, -s.swing, s.swing); c += w.lean; w.len = clamp(raw, w.minLen + Math.min(0, w.lean), w.rest + w.lean);
+      }
       const wy = p[1] + ay - uy * w.len;
       cx = p[0] + ax - ux * w.len; cz = p[2] + az - uz * w.len;
 
@@ -289,7 +306,7 @@ export class Vehicle {
       if (c > 0 && uy > 0.2) {
         Nf = w.k * c + w.c * rateC * (rateC > 0 ? 0.75 : 1.15);
         const over = c - s.travel; if (over > 0) { Nf += w.k * 6 * over; this.hit = Math.max(this.hit, rateC * 0.4); this.bump = Math.max(this.bump, rateC * 0.4); }   // Anschlagpuffer
-        const other = ws[i ^ 1]; Nf += s.arb * (c - Math.max(0, other.comp));   // Stabilisator
+        const other = ws[i ^ 1]; Nf += s.arb * (c - Math.max(0, other.comp + other.lean));   // Stabilisator
         Nf = clamp(Nf, 0, s.mass * G * 2);
       }
       w.N = Nf; wheelLoad += Nf;
@@ -346,18 +363,19 @@ export class Vehicle {
 
       // Raddrehung
       const crr = 0.016 + 0.012 * air;
-      let T = driven.includes(i) ? tq / driven.length : 0;
+      let T = pull ? tq / driven.length : 0;
       T -= Fx * s.R + crr * Nf * s.R * Math.tanh(w.om * 2) + 0.4 * w.om;
       w.om += T / this.wheelI * dt;
-      if (brake > 0) { const b = brake * s.brake * (w.front ? 0.62 : 0.38) / this.wheelI * dt; w.om = Math.abs(w.om) <= b ? 0 : w.om - Math.sign(w.om) * b; }
+      if (brake > 0) { const b = brake * s.brake * w.stop / this.wheelI * dt; w.om = Math.abs(w.om) <= b ? 0 : w.om - Math.sign(w.om) * b; }
 
       w.wx = cx; w.wy = wy; w.wz = cz; w.gy = w.gf; w.fx = hx; w.fz = hz; w.vs = vs;
-      if (driven.includes(i) && Nf > 50) slipMax = Math.max(slipMax, clamp(av / Math.max(roll, Math.abs(vlo), 0.8), 0, 1));
+      if (pull && Nf > 50) slipMax = Math.max(slipMax, clamp(av / Math.max(roll, Math.abs(vlo), 0.8), 0, 1));
       sinkMax = Math.max(sinkMax, w.sink);
     }
 
     /* --- Verteiler und Sperren: starre Kopplung über die Drehzahlen --- */
-    if (this.drive === 2) { const o = (ws[0].om + ws[1].om + ws[2].om + ws[3].om) / 4; for (const w of ws) w.om = o; }
+    if (N > 4) this.couple(ws, N);
+    else if (this.drive === 2) { const o = (ws[0].om + ws[1].om + ws[2].om + ws[3].om) / 4; for (const w of ws) w.om = o; }
     else if (this.drive === 1) { const df = (ws[0].om + ws[1].om - ws[2].om - ws[3].om) / 4; ws[0].om -= df; ws[1].om -= df; ws[2].om += df; ws[3].om += df; }
     for (const w of ws) w.rot += w.om * dt;
 
@@ -371,7 +389,7 @@ export class Vehicle {
       const ph = h - Y, bump = (pm - b.pen) / dt * (ph > 0 ? 1 : 0.35); b.pen = pm;   // im Schlamm dämpft es
       if (bump > this.hit) this.hit = bump;
       let Nn = th > 0.01 ? Math.max(0, TUNE.bellyMud * pm - 900 * vy) : 0, drag = Nn * 0.32 + 1500 * pm * (th > 0.01 ? 1 : 0);
-      if (ph > 0) { const n = Math.max(0, 90000 * ph - 5000 * vy); Nn += n; drag += 0.5 * n; }
+      if (ph > 0) { const n = Math.max(0, 90000 * this.firm * ph - 5000 * this.firm * vy); Nn += n; drag += 0.5 * n; }
       const sp = Math.hypot(vx, vz), f = sp > 1e-5 ? -drag * Math.tanh(sp / 0.05) / sp : 0;
       this.force(vx * f, Nn, vz * f, rx, ry, rz);
       if (ph > 0) this.rub = Math.max(this.rub, sp * Math.min(1, Nn / 3000));
@@ -384,17 +402,18 @@ export class Vehicle {
     this.belly = bellyPen; this.bellyLoad += (bellyN / (s.mass * G) - this.bellyLoad) * Math.min(1, dt * 6);
 
     /* --- Hindernisse und Weltrand --- */
+    const hop = s.hoops ? 2 / (s.hoops - 1) : 1, firm = this.firm;
     for (const o of this.obst) {
       if (Math.abs(o.x - p[0]) > 4 + o.r || Math.abs(o.z - p[2]) > 4 + o.r) continue;
-      for (let e = -1; e <= 1; e++) {
+      for (let e = -1; e <= 1; e += hop) {
         const l = e * s.size[1] * 0.3, X = p[0] + m[2] * l, Z = p[2] + m[8] * l, dx = X - o.x, dz = Z - o.z, dist = Math.hypot(dx, dz) || 1, pen = o.r + s.size[0] * 0.48 - dist;
-        if (pen > 0) { const a = dx / dist, b = dz / dist, vn = v[0] * a + v[2] * b, f = Math.max(0, 60000 * pen - 5000 * vn); this.force(a * f, 0, b * f, X - p[0], 0, Z - p[2]);
+        if (pen > 0) { const a = dx / dist, b = dz / dist, vn = v[0] * a + v[2] * b, f = Math.max(0, 60000 * firm * pen - 5000 * firm * vn); this.force(a * f, 0, b * f, X - p[0], 0, Z - p[2]);
           this.hit = Math.max(this.hit, -vn); this.rub = Math.max(this.rub, Math.abs(v[0] * b - v[2] * a) * Math.min(1, f / 3000)); }
       }
     }
     map.border(p[0], p[2], this.out); const ox = this.out[0], oz = this.out[1];
-    if (ox) this.F[0] -= ox * 9000 + v[0] * 2500;
-    if (oz) this.F[2] -= oz * 9000 + v[2] * 2500;
+    if (ox) this.F[0] -= (ox * 9000 + v[0] * 2500) * firm;
+    if (oz) this.F[2] -= (oz * 9000 + v[2] * 2500) * firm;
 
     if (map.water.length) wade(this, this.hull, s.size[0], s.mass, s.R, s.W);
     this.winch.step(this, dt);

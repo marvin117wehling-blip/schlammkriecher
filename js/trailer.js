@@ -68,7 +68,7 @@ export class Trailer {
   yaw() { return Math.atan2(this.m[2], this.m[8]); }
   /* Setzt den Anhänger ohne Restschwung an die Kugel, Richtung yaw, beide Räder auf dem Boden */
   align(car, yaw) {
-    const [y0, back] = S.hitch[car.key], m = car.m, z0 = car.wheels[2].az - back, sn = Math.sin(yaw), cs = Math.cos(yaw);
+    const [y0, back] = S.hitch[car.key], m = car.m, z0 = car.rearZ - back, sn = Math.sin(yaw), cs = Math.cos(yaw);
     const bx = car.p[0] + m[1] * y0 + m[2] * z0, by = car.p[1] + m[4] * y0 + m[5] * z0, bz = car.p[2] + m[7] * y0 + m[8] * z0;
     const side = e => { const o = e * S.track / 2; return car.surface(bx - sn * S.axle + cs * o, bz - cs * S.axle - sn * o); }, L = side(1), R = side(-1);
     const pitch = Math.asin(clamp((by - (L + R) / 2 - S.coupler - 0.02) / S.axle, -0.6, 0.6)), roll = Math.asin(clamp((L - R) / S.track, -0.35, 0.35));
@@ -199,7 +199,7 @@ export class Trailer {
     const t = this.twist, roll = Math.abs(t) - S.twist; if (roll > 0) { const e = t > 0 ? 1 : -1; this.stop(car, e * b[2], e * b[5], e * b[8], roll); }
 
     // Kugel am Auto (A) und Kupplung am Anhänger (B), jeweils ab Schwerpunkt
-    const h = S.hitch[car.key], ya = h[0], za = car.wheels[2].az - h[1], yb = S.coupler - this.comH, zb = S.com;
+    const h = S.hitch[car.key], ya = h[0], za = car.rearZ - h[1], yb = S.coupler - this.comH, zb = S.com;
     const ax = a[1] * ya + a[2] * za, ay = a[4] * ya + a[5] * za, az = a[7] * ya + a[8] * za, bx = b[1] * yb + b[2] * zb, by = b[4] * yb + b[5] * zb, bz = b[7] * yb + b[8] * zb;
     const ex = this.p[0] + bx - car.p[0] - ax, ey = this.p[1] + by - car.p[1] - ay, ez = this.p[2] + bz - car.p[2] - az;
     if (!(ex * ex + ey * ey + ez * ez < SOFT.lost * SOFT.lost)) return this.align(car, Number.isFinite(this.m[0]) ? this.yaw() : car.yaw());
