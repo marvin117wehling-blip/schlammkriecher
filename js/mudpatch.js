@@ -42,6 +42,7 @@ export class MudPatch {
 export class MudField {
   constructor(coords) {
     this.tiles = coords.map(([tx, tz]) => new MudPatch(tx, tz));
+    if (!coords.length) { this.ax = this.az = this.nx = this.nz = 0; this.map = []; return; }   // befestigter Hof: gar kein Schlamm
     const X = coords.map(c => c[0]), Z = coords.map(c => c[1]);
     this.ax = Math.min(...X); this.az = Math.min(...Z);
     this.nx = Math.max(...X) - this.ax + 1; this.nz = Math.max(...Z) - this.az + 1;

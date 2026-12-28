@@ -1,8 +1,8 @@
 /* =====================================================================
    Touch-Steuerung, Kamera, HUD, Reset, Garage
    ===================================================================== */
-import { SHOP, CAR_PARTS, SHARED_PARTS, PART_NAMES, PAYS, CARGO, cargoBonus, buildSpec, clamp } from './config.js';
-import { map, MAPS } from './maps.js';
+import { SHOP, CAR_PARTS, SHARED_PARTS, PART_NAMES, PAYS, CARGO, buildSpec, clamp } from './config.js';
+import { map, MAPS, HOME } from './maps.js';
 import { stages } from './progress.js';
 import { blocker } from './physics.js';
 
@@ -22,12 +22,12 @@ const capture = (el, id) => { try { el.setPointerCapture(id); } catch (_) {} };
 const UP = ['pointerup', 'pointercancel', 'lostpointercapture'];
 
 // Antippen über Pointer-Events: funktioniert auch, während der andere Daumen Gas gibt
-function tap(el, fn) {
+export function tap(el, fn) {
   let id = null;
   el.addEventListener('pointerdown', e => { id = e.pointerId; });
-  el.addEventListener('pointerup', e => { if (e.pointerId !== id) return; id = null; const r = el.getBoundingClientRect(); if (e.clientX > r.left - 12 && e.clientX < r.right + 12 && e.clientY > r.top - 12 && e.clientY < r.bottom + 12) fn(); });
+  el.addEventListener('pointerup', e => { if (e.pointerId !== id) return; id = null; const r = el.getBoundingClientRect(); if (e.clientX > r.left - 12 && e.clientX < r.right + 12 && e.clientY > r.top - 12 && e.clientY < r.bottom + 12) fn(e); });
   el.addEventListener('pointercancel', () => { id = null; });
-  el.addEventListener('click', e => { if (e.detail === 0) fn(); });          // Tastatur
+  el.addEventListener('click', e => { if (e.detail === 0) fn(e); });          // Tastatur
   releasers.push(() => { id = null; });
 }
 function hold(el, on) {
@@ -153,7 +153,7 @@ export function hud(car) {
   $('sinkB').style.background = car.sink > car.spec.clear ? 'var(--bad)' : 'var(--amber)';
   $('slipV').textContent = Math.round(car.slip * 100) + ' %'; $('slipB').style.transform = `scaleX(${car.slip})`; $('slipB').style.background = car.slip > 0.6 ? 'var(--bad)' : 'var(--amber)';
   winchHud(car);
-  const t = car.trailer; $('haul').hidden = !t.on; if (t.on) $('haulTxt').textContent = CARGO[t.key].label + (free ? '' : ` · +${cargoBonus(map.pay, t.key)} Cr`);
+  const t = car.trailer; $('haul').hidden = !t.on; if (t.on) $('haulTxt').textContent = CARGO[t.key].label + (free ? '' : ` · +${bonus(t.key)} Cr`);
   // Wattiefe nur, wenn es wirklich tief wird. Zwei Schwellen, damit die Zeile am Ufer nicht flackert
   const deep = $('wade'), hide = car.wade < (deep.hidden ? 0.3 : 0.22); deep.hidden = hide; if (!hide) { $('wadeV').textContent = car.wade.toFixed(1).replace('.', ',') + ' m'; deep.classList.toggle('deep', car.wade > (car.spec.ford || 0.65)); }
   const clog = Math.max(...car.wheels.map(w => w.clog));
@@ -175,18 +175,18 @@ function winchHud(car) {
 }
 
 /* ---------- Fortschritt: Checkpoints, Verdienst und ruhige Ankunft ---------- */
-const cr = n => n.toLocaleString('de-DE') + ' Cr';
+export const cr = n => n.toLocaleString('de-DE') + ' Cr';
 export function checkTrip(trip, car, save, haptics) {
   const e = trip.update(car.p[0], car.p[2]); if (!e) return;
   haptics.buzz(e === 'goal' ? 'goal' : 'checkpoint');
-  const wood = car.trailer.key, bonus = cargoBonus(map.pay, wood), got = save.reach(trip.cp + 1, e === 'goal', wood); showCredits(save);
+  const wood = car.trailer.key, extra = save.bonus(wood), got = save.reach(trip.cp + 1, e === 'goal', wood); showCredits(save);
   if (e === 'goal') {
-    $('earned').textContent = save.sandbox ? 'Sandbox: ohne Verdienst.' : `+${cr(save.earned)} auf dieser Fahrt, davon ${cr(map.pay.goal)} Zielprämie${bonus ? ` und ${cr(bonus)} für ${CARGO[wood].label}` : ''}. Kontostand ${cr(save.credits)}.`;
+    $('earned').textContent = save.sandbox ? 'Sandbox: ohne Verdienst.' : `+${cr(save.earned)} auf dieser Fahrt, davon ${cr(map.pay.goal)} Zielprämie${extra ? ` und ${cr(extra)} für ${CARGO[wood].label}${save.base.saw ? ' (mit Sägewerk)' : ''}` : ''}. Kontostand ${cr(save.credits)}.`;
     $('arriveT').textContent = map.arrived; $('arrive').hidden = false;
   } else toast(`Checkpoint ${e.name}${got ? ' · +' + cr(got) : ''}. ${e.tip}`, 5000);
 }
-let free = false;                                            // Sandbox: kein Verdienst, also auch kein Bonus in der Anzeige
-const showCredits = save => { free = save.sandbox; $('bGarage').querySelector('b').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); };
+let free = false, bonus = () => 0;                           // Sandbox: kein Verdienst, also auch kein Bonus in der Anzeige. bonus = Holz-Bonus der Karte samt Sägewerk
+const showCredits = save => { free = save.sandbox; bonus = key => save.bonus(key); $('bGarage').querySelector('b').textContent = save.sandbox ? 'Sandbox' : cr(save.credits); };
 
 /* ---------- Garage: ruhige Vollbild-Ansicht, die Fahrt steht solange still ----------
    Eine andere Karte lädt onMap() im laufenden Spiel nach (loadMap in main.js) und setzt dabei alles an den neuen Start.
@@ -195,7 +195,7 @@ const showCredits = save => { free = save.sandbox; $('bGarage').querySelector('b
    Die Ladung gilt ab dem Start: Wechseln beginnt eine neue Fahrt, Abkuppeln geht jederzeit ohne Neustart. */
 const garage = { open: false, at: 0, view: 'parts' };
 export const inGarage = () => garage.open;
-function initGarage(car, save, sound, haptics, onCar, onRestart, onWash, onMap) {
+function initGarage(car, save, sound, haptics, onCar, onRestart, onWash, onMap, onYard, onClose) {
   const body = $('gBody');
   const btn = (act, text, small = '', cls = '', off = false) => `<button data-a="${act}" class="${cls}" aria-disabled="${off}">${text}${small ? `<small>${small}</small>` : ''}</button>`;
   const price = n => save.credits >= n ? 'buy' : 'buy poor';
@@ -214,29 +214,29 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash, onMap) 
   const payOf = key => PAYS[key].cp.reduce((a, b) => a + b, PAYS[key].goal);
   function mapPart() {
     const one = key => { const m = MAPS[key], r = save.record(key), cur = key === map.key; return btn('map map ' + key, m.name, `${m.info}<br><i>rund ${m.length} m · ${cr(payOf(key))} je volle Fahrt${r.goals ? ` · ${r.goals}× am Ziel` : ''}</i>`, cur ? 'in' : '', cur); };
-    const f = save.loadout(), raw = save.car === 'starter' && !f.drive && !f.tyre && !f.low, tip = map.hard && raw ? 'Diese Strecke ist hart für den Starter ab Werk: Nimm die Bohlenspur und den Hangweg und halte die Winde bereit. Grobe Reifen oder Allrad helfen sehr.' : 'Ein Wechsel lädt die andere Karte und beginnt dort eine neue Fahrt.';
+    const f = save.loadout(), raw = save.car === 'starter' && !f.drive && !f.tyre && !f.low, tip = map.home ? 'Antippen lädt die Strecke, und du stehst gleich am Start.' : map.hard && raw ? 'Diese Strecke ist hart für den Starter ab Werk: Nimm die Bohlenspur und den Hangweg und halte die Winde bereit. Grobe Reifen oder Allrad helfen sehr.' : 'Ein Wechsel lädt die andere Karte und beginnt dort eine neue Fahrt.';
     return `<h3>Karte</h3><div class="maps" role="group" aria-label="Karte">${Object.keys(MAPS).map(one).join('')}</div><p class="text">${tip}</p>`;
   }
   /* Markiert ist, was wirklich am Auto hängt. Nach dem Abkuppeln bleibt die gewählte Ladung für den nächsten Start gemerkt. */
   function cargoPart() {
-    const t = car.trailer, off = !t.on && save.cargo !== 'none', f = save.loadout();
-    const one = key => { const c = CARGO[key], cur = key === t.key && !(off && key === 'none'), sub = [c.mass ? `+${cr(cargoBonus(map.pay, key))} · ${c.mass} kg` : 'ohne Anhänger', off && key === save.cargo ? 'wieder ankuppeln' : c.logs ? c.logs + ' Stämme' : 'kein Bonus']; return btn('cargo cargo ' + key, c.label, sub.join('<br>'), cur ? 'in' : '', cur); };
+    const t = car.trailer, off = !map.home && !t.on && save.cargo !== 'none', f = save.loadout();
+    const one = key => { const c = CARGO[key], cur = map.home ? key === save.cargo : key === t.key && !(off && key === 'none'), sub = [c.mass ? `+${cr(save.bonus(key))} · ${c.mass} kg` : 'ohne Anhänger', off && key === save.cargo ? 'wieder ankuppeln' : c.logs ? c.logs + ' Stämme' : 'kein Bonus']; return btn('cargo cargo ' + key, c.label, sub.join('<br>'), cur ? 'in' : '', cur); };
     const tip = off ? 'Abgekuppelt: auf dieser Fahrt gibt es keinen Holz-Bonus.' : save.car === 'starter' && !f.drive && !f.tyre ? 'Tipp: Holz schwer schafft der Starter eher mit Allrad oder groben Reifen.' : 'Den Bonus gibt es am Ziel, wenn der Anhänger noch dranhängt.';
-    return `<h3>Ladung</h3><div class="haul" role="group" aria-label="Ladung">${Object.keys(CARGO).map(one).join('')}</div><div class="more">${t.on ? btn('drop', 'Abkuppeln') : ''}<p class="text">${tip} Wechseln startet eine neue Fahrt.</p></div>`;
+    return `<h3>Ladung</h3><div class="haul" role="group" aria-label="Ladung">${Object.keys(CARGO).map(one).join('')}</div><div class="more">${t.on ? btn('drop', 'Abkuppeln') : ''}<p class="text">${tip}${map.home ? '' : ' Wechseln startet eine neue Fahrt.'}</p></div>`;
   }
   const VIEWS = {
     parts: () => `${mapPart()}${cargoPart()}
       <h3>Fahrzeuge</h3><div class="grid">${Object.keys(SHOP).map(carCard).join('')}</div>
-      <div class="more">${btn('wash', 'Auto waschen')}</div>
+      <div class="more">${map.home ? btn('wash', 'Alle Autos waschen', save.base.wash ? '' : 'braucht den Waschplatz', '', !save.base.wash) : btn('wash', 'Auto waschen')}</div>
       <h3>Teile für: ${car.spec.label}</h3><div class="grid">${CAR_PARTS.map(partCard).join('')}</div>
       <h3>Für alle Fahrzeuge</h3><div class="grid">${SHARED_PARTS.map(partCard).join('')}</div>
-      <h3>Fortschritt</h3><p class="text">${map.name}: ${save.record().goals} Ankünfte. Weitester Checkpoint: ${save.record().best ? `${map.CHECKPOINTS[save.record().best - 1].name} (${save.record().best} von ${map.CHECKPOINTS.length})` : 'noch keiner'}.${save.saved ? '' : ' <b>Dieser Browser speichert nichts dauerhaft. Bitte den Spielstand als Text sichern.</b>'}</p>
-      <div class="more">${btn('view backup', 'Spielstand kopieren / einfügen')}${btn('view wipe', 'Fortschritt zurücksetzen')}${btn('sandbox', 'Sandbox-Modus: ' + (save.sandbox ? 'an' : 'aus'), '', save.sandbox ? 'in' : '')}${haptics.available ? btn('buzz', 'Vibration: ' + (haptics.on ? 'an' : 'aus'), '', haptics.on ? 'in' : '') : ''}</div>
+      <h3>Fortschritt</h3><p class="text">${map.home ? Object.keys(MAPS).map(k => `${MAPS[k].name}: ${save.record(k).goals} Ankünfte.`).join(' ') : `${map.name}: ${save.record().goals} Ankünfte. Weitester Checkpoint: ${save.record().best ? `${map.CHECKPOINTS[save.record().best - 1].name} (${save.record().best} von ${map.CHECKPOINTS.length})` : 'noch keiner'}.`}${save.saved ? '' : ' <b>Dieser Browser speichert nichts dauerhaft. Bitte den Spielstand als Text sichern.</b>'}</p>
+      <div class="more">${btn('view backup', 'Spielstand kopieren / einfügen')}${btn('view wipe', 'Fortschritt zurücksetzen')}${btn('sandbox', 'Sandbox-Modus: ' + (save.sandbox ? 'an' : 'aus'), '', save.sandbox ? 'in' : '')}${btn('start', 'Auf dem Hof starten: ' + (save.startHome ? 'an' : 'aus'), '', save.startHome ? 'in' : '')}${haptics.available ? btn('buzz', 'Vibration: ' + (haptics.on ? 'an' : 'aus'), '', haptics.on ? 'in' : '') : ''}</div>
       <p class="text">Sandbox: alles frei zum Ausprobieren, ohne Verdienst. Dein Spielstand bleibt unberührt.</p>`,
     backup: () => `<h3>Spielstand sichern</h3><p class="text">Den Text kopieren und irgendwo ablegen, zum Beispiel in den Notizen. Zum Zurückholen den Text einfügen und laden. Das Laden ersetzt den jetzigen Stand.</p>
       <textarea id="gText" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Spielstand als Text"></textarea>
       <div class="more">${btn('copy', 'Kopieren')}${btn('paste', 'Einfügen')}${btn('import', 'Text laden')}${btn('view parts', 'Zurück')}</div>`,
-    wipe: () => `<h3>Fortschritt zurücksetzen?</h3><p class="text">Credits, Teile und Fahrzeuge werden gelöscht. Du beginnst wieder mit dem Starter ab Werk. Das lässt sich nur mit einem gesicherten Spielstand rückgängig machen.</p>
+    wipe: () => `<h3>Fortschritt zurücksetzen?</h3><p class="text">Credits, Teile, Fahrzeuge und der Ausbau deines Hofs werden gelöscht. Du beginnst wieder mit dem Starter ab Werk. Das lässt sich nur mit einem gesicherten Spielstand rückgängig machen.</p>
       <div class="more">${btn('view parts', 'Abbrechen')}${btn('wipe', 'Ja, alles löschen', '', 'bad')}</div>`
   };
   function draw(view = garage.view) {
@@ -256,14 +256,16 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash, onMap) 
     buycar: (_, key) => { if (save.buyCar(key)) { onCar(); draw(); toast(car.spec.label + ' gekauft'); } else poor(SHOP[key].price); },
     cargo: (_, key) => {
       const same = key === 'none' && !car.trailer.on; if (!save.setCargo(key)) return;
+      if (map.home) { onYard(); draw(); return toast(CARGO[key].mass ? CARGO[key].label + ' steht auf dem Hof bereit' : 'Der Anhänger bleibt stehen'); }
       if (!same) { release(); onRestart(); readInput(car); } draw();
       toast(same ? 'Ohne Anhänger unterwegs' : key === 'none' ? 'Leerfahrt, neu am Start' : CARGO[key].label + ' angekuppelt, neu am Start');
     },
-    map: async (_, key) => { if (key === map.key || !save.setMap(key)) return; await onMap(); garage.fresh = true; draw(); toast(map.name + ' geladen, neu am Start'); },
+    map: async (_, key) => { const home = map.home; if (key === map.key || !save.setMap(key)) return; await onMap(key); garage.fresh = true; if (home) return close(); draw(); toast(map.name + ' geladen, neu am Start'); },
+    start: () => { save.startHome = !save.startHome; draw(); toast(save.startHome ? 'Das Spiel beginnt auf dem Hof' : 'Das Spiel beginnt gleich auf der Strecke'); },
     drop: () => { car.hitch('none'); release(); readInput(car); draw(); toast('Anhänger abgekuppelt. Der Holz-Bonus entfällt für diese Fahrt.', 3500); },
-    sandbox: () => { save.setSandbox(!save.sandbox); onCar(); onRestart(); draw(); toast(save.sandbox ? 'Sandbox an, neue Fahrt ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv', 3500); },
+    sandbox: async () => { save.setSandbox(!save.sandbox); if (map.home) await onMap(HOME); else { onCar(); onRestart(); } draw(); toast(map.home ? (save.sandbox ? 'Sandbox an: alles gebaut, ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv') : save.sandbox ? 'Sandbox an, neue Fahrt ohne Verdienst' : 'Sandbox aus, dein Spielstand ist wieder aktiv', 3500); },
     buzz: () => { haptics.toggle(); draw(); },
-    wash: () => toast(onWash() ? 'Auto gewaschen' : 'Das Auto ist schon sauber'),
+    wash: () => map.home ? (close(), onWash()) : toast(onWash() ? 'Auto gewaschen' : 'Das Auto ist schon sauber'),
     wipe: async () => { save.wipe(); onCar(); await restart(); draw('parts'); toast('Neues Spiel gestartet'); },
     async copy() {
       const t = text(), s = t.value; let ok = false;
@@ -281,22 +283,23 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash, onMap) 
     }
   };
   /* Ein anderer Spielstand kann auf einer anderen Karte stehen */
-  const restart = () => save.map === map.key ? onRestart() : onMap();
+  const restart = () => map.home ? onMap(HOME) : save.map === map.key ? onRestart() : onMap();
   const poor = n => toast(`Dafür fehlen noch ${cr(n - save.credits)}. Checkpoints und das Ziel bringen Credits.`, 3500);
   function open() {
     if (garage.open) return;
     garage.open = true; garage.at = performance.now(); sound.pause('garage', true); release(); readInput(car);
-    $('toast').classList.remove('show'); $('garage').hidden = false; draw('parts'); body.scrollTop = 0; $('gClose').focus({ preventScroll: true });
+    $('toast').classList.remove('show'); $('garage').hidden = false; $('gHome').hidden = map.home === true; $('gClose').textContent = map.home ? 'Fertig' : 'Weiterfahren'; draw('parts'); body.scrollTop = 0; $('gClose').focus({ preventScroll: true });
   }
   function close() {
     if (!garage.open) return;
-    garage.open = false; sound.pause('garage', false); document.activeElement?.blur?.(); $('garage').hidden = true; release(); readInput(car); hud(car);
+    garage.open = false; sound.pause('garage', false); document.activeElement?.blur?.(); $('garage').hidden = true; release(); readInput(car); hud(car); onClose();
     if (garage.fresh) { garage.fresh = false; toast(map.intro, 5000); }
   }
   // Der Tipp, der die Garage öffnet, darf dort nicht gleich noch einmal als Klick ankommen
   $('garage').addEventListener('click', e => {
     if (performance.now() - garage.at < 350) return;
     if (e.target.closest('#gClose')) return close();
+    if (e.target.closest('#gHome')) { close(); return void onMap(HOME); }
     const b = e.target.closest('[data-a]'); if (!b || b.getAttribute('aria-disabled') === 'true') return;
     const [act, ...arg] = b.dataset.a.split(' '); ACT[act](...arg);
   });
@@ -305,12 +308,14 @@ function initGarage(car, save, sound, haptics, onCar, onRestart, onWash, onMap) 
 }
 
 /* ---------- Alles verdrahten ----------
-   game hält, was beim Kartenwechsel neu entsteht: mud, world, trip. Deshalb hier immer frisch daraus lesen. */
-export function initUI(game, { car, save, sound, haptics, onMap }) {
+   game hält, was beim Kartenwechsel neu entsteht: mud, world, trip. Deshalb hier immer frisch daraus lesen.
+   onYard, onClose, onWash: Fuhrpark neu aufstellen, Anzeige auffrischen und waschen auf dem Hof (hub.js).
+   Liefert enter (Start auf der geladenen Karte), fit (gewähltes Auto samt Teilen einbauen) und credits (Kontostand neu anzeigen). */
+export function initUI(game, { car, save, sound, haptics, onMap, onYard, onClose, onWash }) {
   // Scrollen, Zoomen, Lupe und Kontextmenü unterbinden. Nur die Schalter behalten ihr touchstart, die Garage darf mit einem Finger scrollen.
   const allowed = (ev, e) => {
     const el = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (!el) return false;
-    if (!el.closest('#garage')) return ev === 'touchstart' && !!el.closest('.sw, #turnOk, #arrive');
+    if (!el.closest('#garage, #sheet')) return ev === 'touchstart' && !!el.closest('.sw, #turnOk, #arrive, #yard');
     if (ev === 'touchstart' || ev === 'touchmove') return e.touches.length < 2;
     return ev === 'wheel' || el.tagName === 'TEXTAREA' && !ev.startsWith('gesture');
   };
@@ -347,7 +352,7 @@ export function initUI(game, { car, save, sound, haptics, onMap }) {
   const wash = () => { clean(); for (const w of car.wheels) w.clog = 0; };
   function applyCar() {
     const old = car.spec, fresh = save.car !== car.key;
-    if (fresh) wash();
+    if (fresh && !map.home) wash();                         // auf dem Hof behält jedes Auto seinen Matsch
     car.refit(save.car, save.loadout()); const s = car.spec;
     if (fresh || s.driveMax > old.driveMax) car.drive = s.driveMax;
     if (fresh || !old.canLow) car.low = s.canLow;
@@ -355,12 +360,13 @@ export function initUI(game, { car, save, sound, haptics, onMap }) {
     syncUI(); hud(car);
   }
   function doReset(all) {
-    const { mud, trip } = game; if (all) { mud.reset(); trip.reset(); save.newRun(); }
+    const { mud, trip } = game; if (map.home) return void homeReset(); if (all) { mud.reset(); trip.reset(); save.newRun(); }
     $('arrive').hidden = true;
     const s = trip.spot; car.place(s.x, s.z, s.yaw); if (all) car.hitch(save.cargo); for (const w of car.wheels) w.clog = 0; if (all || !s.name) wash(); snapCam(car);   // am Start steht das Auto wieder sauber da, am Checkpoint bleibt es schmutzig
     toast(all ? 'Neu am Start, Schlamm geglättet' : (s.name ? 'Checkpoint ' + s.name : 'Am Start') + '. Lang drücken: ganz von vorn.', 3500);
   }
-  const openGarage = initGarage(car, save, sound, haptics, applyCar, () => doReset(true), () => { const { models, trailer } = game.world, dirty = !models[car.key].dirt.clean || car.trailer.on && !trailer.dirt.clean; clean(); return dirty; }, onMap);
+  const homeReset = () => { const s = game.trip.spot; car.place(s.x, s.z, s.yaw); snapCam(car); toast('Das Auto steht wieder auf seinem Stellplatz'); };
+  const openGarage = initGarage(car, save, sound, haptics, () => { const other = save.car !== car.key; applyCar(); if (!map.home) return; onYard(); if (other) { const s = game.trip.spot; car.place(s.x, s.z, s.yaw); } }, () => doReset(true), () => { if (map.home) return onWash(); const { models, trailer } = game.world, dirty = !models[car.key].dirt.clean || car.trailer.on && !trailer.dirt.clean; clean(); return dirty; }, onMap, onYard, onClose);
   /* Hinweis auf die nächste Stufe eines Teils */
   const hint = part => { const n = save.fitted(part) + 1, s = stages(save.car, part)[n]; return s ? n <= save.owned(part) ? `${s.name} liegt in der Garage bereit.` : `${s.name} gibt es in der Garage für ${cr(s.price)}.` : ''; };
   tap($('bGarage'), openGarage);
@@ -391,12 +397,13 @@ export function initUI(game, { car, save, sound, haptics, onMap }) {
   tap($('goOn'), () => { $('arrive').hidden = true; });
   tap($('again'), () => doReset(true));
   tap($('toGarage'), openGarage);
+  tap($('toYard'), () => onMap(HOME));
   tap($('turnOk'), () => { $('turn').hidden = true; });
 
   /* Start auf der gerade geladenen Karte: beim Öffnen des Spiels und nach jedem Kartenwechsel */
   function enter() {
-    release(); readInput(car); $('arrive').hidden = true; applyCar(); save.newRun(); const s = game.trip.spot; car.place(s.x, s.z, s.yaw); car.hitch(save.cargo); for (const w of car.wheels) w.clog = 0;
+    release(); readInput(car); $('arrive').hidden = true; applyCar(); save.newRun(); const s = game.trip.spot; car.place(s.x, s.z, s.yaw); car.hitch(map.home ? 'none' : save.cargo); for (const w of car.wheels) w.clog = 0;
     snapCam(car); hud(car);
   }
-  enter(); return enter;
+  enter(); return { enter, fit: applyCar, credits: () => showCredits(save) };
 }

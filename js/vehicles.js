@@ -355,7 +355,7 @@ export function makeTrailer(THREE, scene, tex, glossy, mats) {
   return {
     grp, dirt, U, contact: shade.mesh,
     draw(car, dt) {
-      const t = car.trailer, on = t.on; grp.visible = shade.mesh.visible = on; for (const k in balls) balls[k].visible = on && k === car.key; if (!on) return;
+      const t = car.trailer, on = t.on; grp.visible = shade.mesh.visible = on; for (const k in balls) balls[k].visible = on && k === car.key && !car.parked; if (!on) return;   // parked: auf dem Hof steht er ohne Zugwagen
       if (key !== t.key) { key = t.key; load(key); }
       const ball = balls[car.key]; ball.position.set(car.p[0], car.p[1], car.p[2]); ball.quaternion.set(car.q[0], car.q[1], car.q[2], car.q[3]);
       grp.position.set(t.p[0], t.p[1], t.p[2]); grp.quaternion.set(t.q[0], t.q[1], t.q[2], t.q[3]);
@@ -375,7 +375,7 @@ export function makeTrailer(THREE, scene, tex, glossy, mats) {
    fast im gleichen Verhältnis zu ihrer Größe, ein Bild passt deshalb für beide. Der Dreiachser (tandem) und der Anhänger (axle) haben eigene. */
 export function makeContact(THREE, scene, tex) {
   const shade = contact(THREE, scene, tex.contact.detail), mat = shade.mesh.material;
-  return car => { const s = car.spec, map = (s.tandem ? tex.tandem : tex.contact).detail; if (mat.alphaMap !== map) mat.alphaMap = map; shade(car, car.m, car.p, s.size[0] + 0.7, s.size[1] + 0.7, s.tandem ? 0 : s.wheelBase * (0.5 - s.frontShare), s.comH); };
+  return Object.assign(car => { const s = car.spec, map = (s.tandem ? tex.tandem : tex.contact).detail; if (mat.alphaMap !== map) mat.alphaMap = map; shade(car, car.m, car.p, s.size[0] + 0.7, s.size[1] + 0.7, s.tandem ? 0 : s.wheelBase * (0.5 - s.frontShare), s.comH); }, { mesh: shade.mesh });
 }
 /* w, l = Größe der Fläche, mid = Versatz ihrer Mitte vor den Schwerpunkt, comH = Höhe des Schwerpunkts */
 function contact(THREE, scene, map) {

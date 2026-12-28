@@ -1,6 +1,6 @@
 /* =====================================================================
    Darstellung: Renderer, Gelände, Schlamm-Mesh, Winden-Anker und Seil, für jede Karte gleich.
-   Bodenfarbe und Bauten der Karten: forst.js, taigalook.js.
+   Bodenfarbe und Bauten der Karten: forst.js, taigalook.js, yardlook.js (eigener Hof).
    Fahrzeuge: vehicles.js, Wald: forest.js, Baukasten: geo.js, Texturen: textures.js, Himmel und Licht: sky.js,
    Bodenshader: ground.js, Matsch am Auto: dirt.js, Partikel: effects.js.
    ===================================================================== */
@@ -17,9 +17,10 @@ import { WHITE } from './props.js';
 import { map } from './maps.js';
 import * as forst from './forst.js';
 import * as taiga from './taigalook.js';
+import * as hof from './yardlook.js';
 
-/* Aussehen je Karte: groundColor(x, z, out), chunks(), landmarks() und bei verschieden feinen Stücken seam(). Alles Übrige liest world.js aus map (maps.js) */
-const LOOKS = { forst, taiga };
+/* Aussehen je Karte: groundColor(x, z, out), chunks(), landmarks() und bei verschieden feinen Stücken seam(), dazu structures() für Bauten, die sich im laufenden Spiel ändern. Alles Übrige liest world.js aus map (maps.js) */
+const LOOKS = { forst, taiga, hof };
 
 /* Three.js wird dynamisch geladen: Import-Map zuerst, Ersatz-CDN danach (auch für
    Browser ohne Import-Map). Muss fertig sein, bevor createWorld() läuft. */
@@ -59,7 +60,7 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
   const obstacles = map.obstacles(), ground = createGround(THREE, tex, sky.glossy), mats = sceneryMaterials(THREE, tex);
   const far = map.coarse ? createCoarse(map.coarse) : null;
   const land = addTerrain(scene, mud, ground, look, far), pits = addMud(scene, mud, ground, look, far), wood = [], forest = createForest(THREE, scene, mats, wood);
-  const river = addWater(scene, ground); addBumps(scene, mats, wood); look.landmarks(THREE, scene, mats, wood);
+  const river = addWater(scene, ground); addBumps(scene, mats, wood); look.landmarks(THREE, scene, mats, wood); const parts = look.structures ? look.structures(THREE, scene, mats, wood) : null; let casting = true;
   const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors)); addAnchors(scene, anchors, mats, wood);
   const models = { starter: makeCar(THREE, scene, 'starter', tex, sky.glossy), fourby: makeCar(THREE, scene, 'fourby', tex, sky.glossy), ural: makeCar(THREE, scene, 'ural', tex, sky.glossy) }, effects = createEffects(THREE, scene, map.water.length > 0), trailer = makeTrailer(THREE, scene, tex, sky.glossy, mats);
   /* Stufe 0 hoch, 1 mittel, 2 niedrig. Wird nur beim Wechsel gerufen, danach übersetzt Three.js die betroffenen Shader neu. */
@@ -67,7 +68,7 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
     const cast = sky.setLevel(level), low = level > 1, { view } = map.biome; if (view) { camera.far = view[level]; camera.updateProjectionMatrix(); sky.resize(view[level]); }
     if (far) far.setLevel(level);
     renderer.shadowMap.type = low ? THREE.BasicShadowMap : THREE.PCFShadowMap;
-    for (const m of wood) m.castShadow = cast > 0;
+    casting = cast > 0; for (const m of wood) m.castShadow = casting;
     land.setLevel(low); for (const m of land.meshes) m.castShadow = cast > 1;
     pits.setLevel(low, cast > 0); tex.setLevel(level); river.setLevel(low); effects.setLevel(level); forest.setLevel(level); for (const k in models) models[k].setLevel(low);
     scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
@@ -79,10 +80,10 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
       if (o.geometry) drop(o.geometry); if (o.isInstancedMesh) drop(o); if (o.customDepthMaterial) drop(o.customDepthMaterial);
       for (const m of [].concat(o.material || [])) { for (const k in m) if (m[k] && m[k].isTexture && k !== 'envMap') drop(m[k]); drop(m); }
     });
-    for (const p of mud.tiles) drop(p.wetMap); for (const g of forest.shapes) drop(g); sky.dispose(); renderer.renderLists.dispose();
+    for (const p of mud.tiles) drop(p.wetMap); for (const g of forest.shapes) drop(g); if (parts) for (const o of [...parts.shapes, ...parts.materials]) drop(o); sky.dispose(); renderer.renderLists.dispose();
   }
   setLevel(0); boot.scene = performance.now() - t1;
-  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, trailer, effects, river, tex, boot, setLevel, dispose, trim: p => { if (far) far.update(p); }, shade: makeContact(THREE, scene, tex), rope: makeRope(scene, camera) };
+  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, trailer, effects, river, tex, boot, setLevel, dispose, trim: p => { if (far) far.update(p); }, shade: makeContact(THREE, scene, tex), contact: () => makeContact(THREE, scene, tex), rebuild: key => parts.build(key, casting), rope: makeRope(scene, camera) };
 }
 
 /* ---------- Weniger Dreiecke in der Ferne: dieselben Punkte, aber nur jeder zweite oder vierte wird verbunden ----------

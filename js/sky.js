@@ -86,8 +86,8 @@ export function createSky(THREE, scene, renderer, tex, biome) {
     },
     dispose() { env.dispose(); if (sun.shadow.map) sun.shadow.map.dispose(); },
     /* Ausschnitt folgt dem Auto nur in ganzen Schatten-Texeln: dadurch flimmern die Kanten beim Fahren nicht */
-    update(p, camera) {
-      sky.position.copy(camera.position);
+    update(p, camera, still = false) {
+      sky.position.copy(camera.position); if (still) return;   // auf dem ruhigen Hof bleibt das Schattenbild stehen
       let fx = p[0] - camera.position.x, fz = p[2] - camera.position.z; const l = Math.sqrt(fx * fx + fz * fz) || 1; fx /= l; fz /= l;
       at.set(p[0] + fx * ahead, p[1], p[2] + fz * ahead);
       const a = at.dot(right), b = at.dot(up);

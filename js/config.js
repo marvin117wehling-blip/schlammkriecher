@@ -189,8 +189,36 @@ export const PAY = { start: 0, cp: [10, 10, 15, 15, 30, 15, 35], goal: 120, agai
 /* Taiga & Furt: längere und härtere Fahrt, dafür mehr je Checkpoint, am Ziel und für das Holz (haul = Faktor auf CARGO.bonus) */
 export const PAY_TAIGA = { start: 0, cp: [20, 30, 25, 45, 25, 45], goal: 230, again: 0.4, haul: 1.25 };
 export const PAYS = { forst: PAY, taiga: PAY_TAIGA };        // Karte → Auszahlung
-/* Bonus für die Ladung auf einer Karte */
-export const cargoBonus = (pay, key) => Math.round(CARGO[key].bonus * (pay.haul || 1));
+/* Bonus für die Ladung auf einer Karte. saw = Stufe des Sägewerks auf dem Hof (BASE.saw), ohne Angabe bleibt es beim Grundwert */
+export const cargoBonus = (pay, key, saw = 0) => Math.round(CARGO[key].bonus * (pay.haul || 1) * (1 + BASE.saw.stages[saw].bonus));
+
+/* =====================================================================
+   Eigener Hof: Ausbaustufen und Preise, unabhängig von SHOP und SHARED.
+   Stufe 0 ist immer da, gebaut wird der Reihe nach und nichts wird wieder abgerissen.
+   Gemessen an einer vollen Fahrt (Forstweg 250 Cr, Taiga 420 Cr, dazu das Holz): Stufe 1 nach ein bis zwei Fahrten, Stufe 2 als Sparziel neben dem 6x6.
+   bonus: so viel mehr bringt jede Holzlieferung am Ziel (Anteil auf den Holz-Bonus der Karte).
+   ===================================================================== */
+export const BASE = {
+  place: { name: 'Hofplatz', stages: [
+    { name: 'Matschige Wiese', info: 'Tiefe Spuren zwischen Haus und Tor' },
+    { name: 'Schotterplatz', price: 240, info: 'Verdichteter Schotter: die Autos stehen trocken' },
+    { name: 'Befestigter Hof', price: 900, info: 'Pflaster mit Randsteinen, Entwässerungsrinne und Hoflampen' }
+  ] },
+  shop: { name: 'Werkstatt', stages: [
+    { name: 'Plane am Holzbock', info: 'Werkzeugkiste und eine Plane gegen den Regen' },
+    { name: 'Holz-Unterstand', price: 300, info: 'Offener Carport mit Werkbank und Regalen' },
+    { name: 'Forst-Werkstatt', price: 1200, info: 'Halle mit offenem Tor, Werkzeugwand, Reifenstapel und warmem Licht' }
+  ] },
+  saw: { name: 'Sägewerk & Holzlager', stages: [
+    { name: 'Polterplatz', info: 'Ein paar Stämme und ein Sägebock', bonus: 0 },
+    { name: 'Überdachtes Lager', price: 220, info: 'Trockenes Stammholz und ein Sägegestell', bonus: 0.15 },
+    { name: 'Blockbandsäge', price: 780, info: 'Eigenes Sägewerk mit Bretterstapeln und Förderbock', bonus: 0.35 }
+  ] },
+  wash: { name: 'Waschplatz', stages: [
+    { name: 'Nur ein Eimer', info: 'Der Matsch bleibt vorerst am Auto' },
+    { name: 'Waschplatz', price: 120, info: 'Gitterrost, Wasserfässer und Schlauch: spritzt alle Autos auf dem Hof ab' }
+  ] }
+};
 
 /* ---------- Farbhelfer: sRGB-Hex → lineares RGB (0–1) ---------- */
 const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };

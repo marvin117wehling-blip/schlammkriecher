@@ -206,6 +206,15 @@ console.log('Taiga: Furt und Knüppeldamm');
   useMap('forst');
 }
 
+console.log('Hof: ruhige Ansicht, Rangieren, Bauen');
+{
+  useMap('hof'); const q = await studio('fourby', 2, { x: 0 }); q.s.setScene(true, true); q.heard(); const n0 = q.c.nodes, m = measure(q.run(17, 0)); q.heard();
+  check(m.peak > 0.002 && m.peak < 0.2 && m.nan === 0 && m.high < -24 && m.high3 < -45 && m.spike < 0.01 && q.c.nodes === n0 && q.v('eng') < 1e-3, 'Ansicht: leises Waldrauschen ohne Motor, ohne Zischen', `Spitze ${m.peak.toFixed(3)}, Pegel ${m.rms.toFixed(1)} dB, über 1 kHz ${m.high.toFixed(1)} dB, über 3 kHz ${m.high3.toFixed(1)} dB`);
+  for (const [name, vol] of [['build', 0.75], ['spray', 0.5]]) { const a = q.run(0.2, 0); q.s.event(name, vol, 1); const e = measure(q.run(2, 0)), h = q.heard(); check(h[name] === 1 && e.peak > 0.05 && e.peak < 0.8 && e.high3 < -34 && q.c.drive < 1, `Geräusch „${name}“: einmal, satt, nichts kappt`, `Spitze ${e.peak.toFixed(2)}, über 3 kHz ${e.high3.toFixed(1)} dB`); }
+  q.s.setScene(true, false); const go = measure(q.run(3, 0.4)); q.s.setScene(true, true); q.run(1.5, 0); check(go.peak > 0.15 && go.peak < 0.8 && q.v('eng') < 0.02 && q.c.hard === 0 && q.c.bad === 0 && q.c.drive < 1, 'Rangieren: Motor setzt weich ein und wieder aus', `Spitze ${go.peak.toFixed(2)}`);
+  useMap('forst'); const f = await studio('fourby', 22); f.run(2, 0.5); check(f.v('yard') === 0, 'auf der Strecke ist vom Hof nichts zu hören');
+}
+
 console.log('Dauerlauf');
 {
   const q = await studio('fourby', 22, { low: true }); q.run(1, 0.5); const n0 = q.c.nodes; q.heard(); q.c.sets = 0;

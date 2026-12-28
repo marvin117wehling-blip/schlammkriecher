@@ -1,11 +1,11 @@
 /* =====================================================================
    Fortschritt – ohne Three.js und ohne DOM: Credits, gekaufte und eingebaute
-   Teile, Fahrzeuge, gewählte Ladung und Karte, erreichte Checkpoints je Karte, Speicherstand, Text-Backup, Sandbox.
-   Preise und Stufen stehen in config.js (SHOP, SHARED, PAYS).
+   Teile, Fahrzeuge, Ausbau des Hofs, gewählte Ladung und Karte, erreichte Checkpoints je Karte, Speicherstand, Text-Backup, Sandbox.
+   Preise und Stufen stehen in config.js (SHOP, SHARED, BASE, PAYS).
    ===================================================================== */
-import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, PAYS, CARGO, cargoBonus } from './config.js';
+import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, PAYS, CARGO, BASE, cargoBonus } from './config.js';
 
-const KEY = 'schlammkriecher.stand', BAK = KEY + '.vorher', BROKEN = KEY + '.defekt';
+const KEY = 'schlammkriecher.stand', BAK = KEY + '.vorher', BROKEN = KEY + '.defekt', HOME = 'schlammkriecher.hofstart';
 const VERSION = 1, MAX_CREDITS = 999999, HEAD = 'SCHLAMM1';
 
 /* Ausbaustufen eines Teils: Fahrzeugteile hängen am Auto, Kompressor und Winde gelten für alle */
@@ -26,8 +26,11 @@ const record = (raw, pay) => ({
   paid: pay.cp.map((_, n) => int(obj(obj(raw).paid)[n], 0, 1, 0)),         // seit der letzten Ankunft schon voll bezahlt
   best: int(obj(raw).best, 0, pay.cp.length, 0), goals: int(obj(raw).goals, 0, MAX_CREDITS, 0)   // weitester Checkpoint (Anzahl), Ankünfte
 });
+/* Ausbau des Hofs. Vor dem ersten Kauf steht nichts davon im Spielstand (wie bei den späteren Fahrzeugen), alles beginnt auf Stufe 0 */
+const baseSlot = raw => Object.fromEntries(Object.keys(BASE).map(k => [k, int(obj(raw)[k], 0, BASE[k].stages.length - 1, 0)]));
+const NO_BASE = Object.freeze(baseSlot(null));
 export function normalize(raw) {
-  const r = obj(raw), cars = {};
+  const r = obj(raw), cars = {}, base = baseSlot(r.base);
   for (const key in SHOP) {
     if (key === 'starter' || obj(r.cars)[key]) cars[key] = garageSlot(obj(r.cars)[key], key, CAR_PARTS);
     else if (key === 'fourby') cars[key] = null;             // spätere Fahrzeuge stehen erst nach dem Kauf im Spielstand, ältere Stände bleiben dadurch unverändert
@@ -38,7 +41,8 @@ export function normalize(raw) {
     cargo: typeof r.cargo === 'string' && Object.hasOwn(CARGO, r.cargo) ? r.cargo : 'none',
     ...record(r, PAY),
     map: typeof r.map === 'string' && Object.hasOwn(PAYS, r.map) ? r.map : 'forst',
-    maps: Object.fromEntries(Object.keys(PAYS).filter(k => k !== 'forst').map(k => [k, record(obj(r.maps)[k], PAYS[k])]))
+    maps: Object.fromEntries(Object.keys(PAYS).filter(k => k !== 'forst').map(k => [k, record(obj(r.maps)[k], PAYS[k])])),
+    ...(Object.values(base).some(n => n > 0) ? { base } : {})
   };
 }
 function parse(text) {
@@ -48,11 +52,11 @@ function parse(text) {
 /* Prüfsumme, damit abgeschnittene oder vertippte Backups auffallen */
 function sum(s) { let h = 2166136261; for (let n = 0; n < s.length; n++) h = Math.imul(h ^ s.charCodeAt(n), 16777619); return (h >>> 0).toString(36); }
 
-/* Alles gekauft: Starter in Serie, 4x4 und 6x6 voll ausgebaut, jede Stufe frei einbaubar */
+/* Alles gekauft: Starter in Serie, 4x4 und 6x6 voll ausgebaut, jede Stufe frei einbaubar, der Hof fertig */
 function sandboxState() {
   const s = normalize({ cars: Object.fromEntries(Object.keys(SHOP).map(k => [k, {}])) }), max = (slot, key, fit) => { for (const p in slot.own) { slot.own[p] = stages(key, p).length - 1; slot.fit[p] = fit[p]; } };
   for (const key in SHOP) max(s.cars[key], key, FULL[key]);
-  max(s.shared, 'starter', FULL.starter); return s;
+  max(s.shared, 'starter', FULL.starter); s.base = Object.fromEntries(Object.keys(BASE).map(k => [k, BASE[k].stages.length - 1])); return s;
 }
 
 export class Progress {
@@ -92,7 +96,7 @@ export class Progress {
   owned(part) { return this.slot(part).own[part]; }
   fitted(part) { return this.slot(part).fit[part]; }
   /* Eingebaute Stufen für Vehicle.setCar() */
-  loadout() { return { ...this.now.cars[this.car].fit, ...this.now.shared.fit }; }
+  loadout(key = this.car) { return { ...this.now.cars[key].fit, ...this.now.shared.fit }; }
   pay(price) { if (this.sandbox || this.data.credits < price) return false; this.data.credits -= price; return true; }
   /* Nächste Stufe kaufen und gleich einbauen */
   buy(part, level) {
@@ -109,6 +113,20 @@ export class Progress {
     this.data.cars[key] = garageSlot(null, key, CAR_PARTS); this.data.car = key; this.commit(); return true;
   }
   useCar(key) { if (!this.now.cars[key]) return false; this.now.car = key; this.commit(); return true; }
+
+  /* ---------- Eigener Hof ---------- */
+  /* Stufen aller Bauten { place, shop, saw, wash } */
+  get base() { return this.now.base || NO_BASE; }
+  /* Baut die nächste Stufe. Jede nur einmal und der Reihe nach. */
+  build(key, level) {
+    const list = Object.hasOwn(BASE, key) ? BASE[key].stages : null, s = this.base; if (!list || level !== s[key] + 1 || !list[level] || !this.pay(list[level].price)) return false;
+    this.data.base = { ...s, [key]: level }; this.commit(); return true;
+  }
+  /* Holz-Bonus samt Sägewerk */
+  bonus(cargo, pay = this.rates) { return cargoBonus(pay, cargo, this.base.saw); }
+  /* Beim Öffnen des Spiels auf dem Hof beginnen. Eine Einstellung des Geräts wie der Ton, deshalb nicht im Spielstand */
+  get startHome() { try { return this.store?.getItem(HOME) !== 'aus'; } catch (_) { return true; } }
+  set startHome(on) { try { this.store?.setItem(HOME, on ? 'an' : 'aus'); } catch (_) { /* gilt dann nur für heute */ } }
 
   /* Ladung ab dem nächsten Start, alle frei wählbar. Ob der Anhänger gerade dranhängt, weiß nur das Auto (car.trailer.on). */
   get cargo() { return this.now.cargo; }
@@ -129,7 +147,7 @@ export class Progress {
     const d = this.data, r = this.record(), pay = this.rates; let got = 0;
     for (; this.cp < count; this.cp++) { got += Math.round(pay.cp[this.cp] * (r.paid[this.cp] ? pay.again : 1)); r.paid[this.cp] = 1; }
     r.best = Math.max(r.best, count);
-    if (goal) { got += pay.goal + cargoBonus(pay, cargo); r.goals++; r.paid.fill(0); }
+    if (goal) { got += pay.goal + this.bonus(cargo, pay); r.goals++; r.paid.fill(0); }
     d.credits = Math.min(MAX_CREDITS, d.credits + got); this.earned += got; this.save();
     return got;
   }

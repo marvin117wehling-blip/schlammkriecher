@@ -124,6 +124,15 @@ const LOOPS = {
       for (let n = 0; n < N; n++) { const t = n / N; ph += 2 * Math.PI * f * Math.pow(up, t) / RATE; d[(at + n) % d.length] += amp * Math.sin(Math.PI * t) ** 2 * Math.sin(ph); }
     }
   } },
+  /* Hof: leiser Wind in den Kronen, zweimal ruft weit weg eine Ringeltaube. Alles tief und weich, ein ruhiger Teppich für die Ansicht */
+  yard: { sec: 17, fill(d) {
+    let a = 0, b = 0; seamless(d, 9000, () => { const x = rnd(-1, 1); a += 0.05 * (x - a); b += 0.05 * (a - b); return b * 5; });
+    for (let n = 0; n < d.length; n++) { const t = 2 * Math.PI * n / d.length; d[n] *= 0.62 + 0.24 * Math.sin(2 * t) + 0.14 * Math.sin(5 * t + 1.3); }
+    for (const at of [5.2, 12.6]) for (const [off, len, f, a] of [[0, 0.24, 420, 0.5], [0.34, 0.52, 455, 1], [0.95, 0.4, 430, 0.8], [1.5, 0.2, 415, 0.5], [1.78, 0.26, 418, 0.45]]) {
+      const N = Math.floor(len * RATE), s = Math.floor((at + off) * RATE); let ph = 0;
+      for (let n = 0; n < N; n++) { const t = n / N; ph += 2 * Math.PI * f * (1 + 0.04 * Math.sin(Math.PI * t)) / RATE; d[s + n] += 0.085 * a * Math.sin(Math.PI * t) ** 2 * (Math.sin(ph) + 0.16 * Math.sin(2 * ph)); }
+    }
+  } },
   /* Lose Rundhölzer unter den Reifen: dumpfes, unregelmäßiges Poltern, jeder Schlag weich angesetzt */
   planks: { sec: 4.7, fill(d) {
     for (let i = 0; i < 34; i++) { const f = rnd(78, 150); knock(d, Math.floor((i + rnd(0, 0.55)) / 34 * d.length), rnd(0.35, 1), 0.009, [[f, 1, rnd(0.035, 0.06)], [f * 2.2, 0.5, 0.028], [f * 3.4, 0.16, 0.016]]); }
@@ -164,6 +173,13 @@ const HITS = {
   } },
   /* Deichsel setzt um: Kupplungsmaul auf der Kugel, dumpf und kurz, dazu der hohle Ton der Ladung */
   hitch: { sec: 0.4, fill(d) { knock(d, 0, 1, 0.006, [[96, 1, 0.05], [172, 0.8, 0.045], [288, 0.45, 0.025], [430, 0.15, 0.012]]); knock(d, 700, 0.35, 0.008, [[205, 1, 0.04], [340, 0.4, 0.02]]); } },
+  /* Bauen auf dem Hof: drei satte Hammerschläge auf Holz, dann sitzt der Balken */
+  build: { sec: 1.25, fill(d) {
+    for (const [at, a] of [[0.01, 0.75], [0.27, 0.85], [0.53, 1]]) knock(d, Math.floor(at * RATE), a, 0.003, [[172, 1, 0.05], [318, 0.8, 0.034], [545, 0.42, 0.018], [830, 0.12, 0.008]]);
+    knock(d, Math.floor(0.86 * RATE), 1, 0.008, [[84, 1, 0.075], [146, 0.7, 0.05], [262, 0.3, 0.03]]);
+  } },
+  /* Wasserstrahl auf Blech: weiches Rauschen, schwillt an und läuft aus */
+  spray: { sec: 1.6, fill(d) { let a = 0, b = 0, c = 0, e = 0; for (let n = 0; n < d.length; n++) { const t = n / RATE; a += 0.13 * (rnd(-1, 1) - a); c += 0.13 * (a - c); e += 0.13 * (c - e); b += 0.03 * (e - b); d[n] = (e - b) * smooth(0, 0.16, t) * (1 - smooth(1.0, 1.55, t)) * (1 + 0.2 * Math.sin(2 * Math.PI * 3.1 * t)); } } },
   /* Luft ablassen: gedämpftes Zischen, das weich ausläuft */
   hiss: { sec: 0.95, fill(d) { let a = 0, b = 0; for (let n = 0; n < d.length; n++) { const t = n / RATE; a += 0.42 * (rnd(-1, 1) - a); b += 0.06 * (a - b); d[n] = (a - b) * smooth(0, 0.05, t) * Math.exp(-t / 0.32); } } },
   /* Kompressor: ein paar ruhige Kolbenhübe */
@@ -179,6 +195,7 @@ export function sounds() {
   return out;
 }
 
+const QUIET = ['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'water', 'planks', 'rub', 'motor', 'click', 'timber'];   // Regler, die auf dem ruhigen Hof auf null gehen
 const ease = (dt, tau) => 1 - Math.exp(-dt / tau);           // Anteil, um den ein geglätteter Wert je Bild nachzieht
 /* Regler: gibt nur spürbare Änderungen an den Tonprozess weiter */
 class Knob {
@@ -194,7 +211,7 @@ export class Sound {
     this.holds = new Set(); this.touched = false; this.timer = 0; this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
     this.rev = this.load = this.coast = this.clock = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.tight = this.flex = this.twist = 0;
     this.wash = this.logs = this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false;
-    this.wet = 0; this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(6);   // letzter Stand der Schalter und Federn
+    this.home = this.calm = false; this.wet = 0; this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(6);   // letzter Stand der Schalter und Federn
   }
   get available() { return !this.broken; }
   get wanted() { return !this.broken && this.touched && !this.muted && this.holds.size === 0; }
@@ -278,6 +295,8 @@ export class Sound {
     const wg = gain(0, bus), wf = filter('lowpass', 380, 0.8, wg), ws = loop('emotor', 0, wf), cg = gain(0, bus), cf = filter('bandpass', 850, 1.6, cg), cs = loop('ratchet', 0, cf);
     // Holzanhänger: Knarzen der Ladung, sehr leise
     const tw = gain(0, bus), ti = loop('timber', Math.random(), filter('lowpass', 520, 0.6, tw));
+    // Eigener Hof: auf den Strecken bleibt der Regler auf null
+    const yg = gain(0, bus); loop('yard', Math.random(), filter('lowpass', 700, 0.6, yg));
     // Feste Regler für Einzelgeräusche, end = ab wann wieder frei
     this.shots = []; for (let n = 0; n < SHOTS; n++) this.shots.push({ g: gain(0, bus), end: 0 });
 
@@ -290,7 +309,7 @@ export class Sound {
       roll: knob(rg.gain, 0.003, 0.1), rollF: knob(rf.frequency, 4, 0.12), rollF2: knob(rf2.frequency, 4, 0.12), pebble: knob(kg.gain, 0.003, 0.1), pebbleRate: knob(ks.playbackRate, 0.01, 0.15),
       water: knob(hg.gain, 0.003, 0.14), waterF: knob(hf.frequency, 5, 0.15), planks: knob(pg.gain, 0.003, 0.08), planksRate: knob(ps.playbackRate, 0.01, 0.12),
       rub: knob(bg.gain, 0.004, 0.04), motor: knob(wg.gain, 0.003, 0.05), motorRate: knob(ws.playbackRate, 0.004, 0.12), motorCut: knob(wf.frequency, 6),
-      timber: knob(tw.gain, 0.003, 0.15), timberRate: knob(ti.playbackRate, 0.01, 0.2),
+      yard: knob(yg.gain, 0.004, 0.5), timber: knob(tw.gain, 0.003, 0.15), timberRate: knob(ti.playbackRate, 0.01, 0.2),
       click: knob(cg.gain, 0.004, 0.03), clickRate: knob(cs.playbackRate, 0.01, 0.05), clickF: knob(cf.frequency, 8)
     };
     this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
@@ -305,8 +324,18 @@ export class Sound {
   mix(car, dt, hit, rub, t, bump = 0) {
     // Totmann: bleibt die Spielschleife stehen, blendet der Ton von selbst aus statt zu dröhnen
     if (t - this.beat > 0.25) { this.beat = t; const g = this.guard.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1, t, 0.03); g.setTargetAtTime(0, t + 0.9, 0.08); }
+    this.k.yard.set(!this.home ? 0 : this.calm ? 0.13 : 0.06, t); if (this.calm) return this.hush(car, t);
     this.motor(car, dt, t); this.ground(car, dt, t); this.crossing(car, dt, t); this.reeling(car, dt, t); this.chassis(car, dt, hit, rub, bump, t); this.towed(car, dt, t); this.levers(car, t);
   }
+
+  /* Hof in ruhiger Ansicht: Motor aus, alle Fahrgeräusche gleiten auf null. Beim Losfahren setzen sie von dort wieder ein */
+  hush(car, t) {
+    for (const n of QUIET) this.k[n].set(0, t); this.rev = this.load = this.coast = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.wash = this.logs = this.wood = 0; this.towing = false; this.note(car);
+  }
+  /* home = auf dem eigenen Hof, calm = ruhige Ansicht ohne laufenden Motor */
+  setScene(home, calm) { this.home = home; this.calm = calm; }
+  /* Einzelgeräusch von der Oberfläche aus (Bauen, Waschen), nur wenn gerade Ton läuft */
+  event(name, vol, rate) { if (this.playing) try { this.shot(name, vol, rate, this.ctx.currentTime); } catch (e) { this.fail(e); } }
 
   /* --- Motor: Drehzahl folgt Rädern und Gas mit Schwungmasse, Last drückt sie, öffnet Ansaugung und Auspuff und macht den Klang rauer.
      Ohne Gas schiebt das Auto den Motor: dunkler und leiser. In der Low-Range dreht er bei gleichem Tempo 2,5-mal so hoch, das steckt schon in car.revs. --- */

@@ -20,6 +20,7 @@
      decks, places                                nur Taiga: Bohlenwege und Standorte der Bauten
      biome                                        Himmel, Licht, Nebel, Sichtweite (far; optional view = je Qualitätsstufe kürzer)
      coarse                                       ab diesem Abstand (m) zeichnen Boden und Schlamm weniger Dreiecke, fehlt = nie
+     home                                         true nur auf dem eigenen Hof (yard.js): keine Strecke, kein Verdienst
      zone                                         Breite der Abschnitte in x zum Ausblenden (Infinity = nur entlang z)
      pay                                          Auszahlung (config.js)
      load()                                       optional: liefert alles Schwere erst bei der ersten Wahl
@@ -27,6 +28,7 @@
 import { PAY, PAY_TAIGA, FLOOR, rgb } from './config.js';
 import * as T from './track.js';
 import { build, LENGTH } from './taiga.js';
+import { hof } from './yard.js';
 
 const PEAT = { fresh: rgb(0x40362b), deep: rgb(0x17120e), high: rgb(0x6d5f4c) };
 const STILL = [0, 0];
@@ -53,11 +55,13 @@ const taiga = {
     light: { sky: 0xbfd0da, ground: 0x6f6a58, power: 1.75, sun: 0xfff0dc, sunPower: 2.7 }, bake: { floor: [0.075, 0.075, 0.055], trees: [0.03, 0.038, 0.03], count: 54 }, leaf: [1.12, 1.1, 1.02] }
 };
 export const MAPS = { forst, taiga };
+/* Der eigene Hof ist keine Strecke: Er steht nicht in MAPS, zählt nicht im Spielstand und wird nur über useMap(HOME) geladen */
+export const HOME = 'hof';
 
 /* Die gerade geladene Karte */
 export let map = forst;
 export function useMap(key) {
-  map = Object.hasOwn(MAPS, key) ? MAPS[key] : forst;
+  map = key === HOME ? hof : Object.hasOwn(MAPS, key) ? MAPS[key] : forst;
   if (map.load) { Object.assign(map, map.load()); map.load = null; }   // große Karten rechnen ihre Daten erst bei der ersten Wahl
   return map;
 }
