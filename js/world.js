@@ -12,8 +12,10 @@ import { createTextures } from './textures.js';
 import { createSky, tuneShadows } from './sky.js';
 import { createGround } from './ground.js';
 import { createForest, sceneryMaterials, cutFace, CROWNS, SCALE } from './forest.js';
-import { makeCar, makeContact, makeTrailer } from './vehicles.js';
+import { makeCar, makeContact, makeTrailer, makeBed } from './vehicles.js';
 import { WHITE } from './props.js';
+import { createWoodLook } from './woodlook.js';
+import { cutObstacles } from './harvest.js';
 import { map } from './maps.js';
 import * as forst from './forst.js';
 import * as taiga from './taigalook.js';
@@ -61,8 +63,8 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
   const far = map.coarse ? createCoarse(map.coarse) : null;
   const land = addTerrain(scene, mud, ground, look, far), pits = addMud(scene, mud, ground, look, far), wood = [], forest = createForest(THREE, scene, mats, wood);
   const river = addWater(scene, ground); addBumps(scene, mats, wood); look.landmarks(THREE, scene, mats, wood); const parts = look.structures ? look.structures(THREE, scene, mats, wood) : null; let casting = true;
-  const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors)); addAnchors(scene, anchors, mats, wood);
-  const models = { starter: makeCar(THREE, scene, 'starter', tex, sky.glossy), fourby: makeCar(THREE, scene, 'fourby', tex, sky.glossy), ural: makeCar(THREE, scene, 'ural', tex, sky.glossy) }, effects = createEffects(THREE, scene, map.water.length > 0), trailer = makeTrailer(THREE, scene, tex, sky.glossy, mats);
+  const anchors = createAnchors(anchorList); obstacles.push(...anchorObstacles(anchors), ...cutObstacles()); addAnchors(scene, anchors, mats, wood); const lumber = createWoodLook(THREE, scene, mats, forest, wood);
+  const models = { starter: makeCar(THREE, scene, 'starter', tex, sky.glossy), fourby: makeCar(THREE, scene, 'fourby', tex, sky.glossy), ural: makeCar(THREE, scene, 'ural', tex, sky.glossy) }, effects = createEffects(THREE, scene, map.water.length > 0), trailer = makeTrailer(THREE, scene, tex, sky.glossy, mats); makeBed(THREE, models.ural, mats);
   /* Stufe 0 hoch, 1 mittel, 2 niedrig. Wird nur beim Wechsel gerufen, danach übersetzt Three.js die betroffenen Shader neu. */
   function setLevel(level) {
     const cast = sky.setLevel(level), low = level > 1, { view } = map.biome; if (view) { camera.far = view[level]; camera.updateProjectionMatrix(); sky.resize(view[level]); }
@@ -83,7 +85,7 @@ export function createWorld(mud, renderer, { anchors: anchorList = [], tex = cre
     for (const p of mud.tiles) drop(p.wetMap); for (const g of forest.shapes) drop(g); if (parts) for (const o of [...parts.shapes, ...parts.materials]) drop(o); sky.dispose(); renderer.renderLists.dispose();
   }
   setLevel(0); boot.scene = performance.now() - t1;
-  return { scene, camera, sky, sun: sky.sun, forest, obstacles, anchors, models, trailer, effects, river, tex, boot, setLevel, dispose, trim: p => { if (far) far.update(p); }, shade: makeContact(THREE, scene, tex), contact: () => makeContact(THREE, scene, tex), rebuild: key => parts.build(key, casting), rope: makeRope(scene, camera) };
+  return { scene, camera, sky, sun: sky.sun, forest, lumber, obstacles, anchors, models, trailer, effects, river, tex, boot, setLevel, dispose, trim: p => { if (far) far.update(p); }, shade: makeContact(THREE, scene, tex), contact: () => makeContact(THREE, scene, tex), rebuild: key => parts.build(key, casting), rope: makeRope(scene, camera) };
 }
 
 /* ---------- Weniger Dreiecke in der Ferne: dieselben Punkte, aber nur jeder zweite oder vierte wird verbunden ----------

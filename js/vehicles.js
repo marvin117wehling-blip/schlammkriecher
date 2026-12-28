@@ -6,7 +6,7 @@
    Nach Oberfläche getrennt, je Auto eine Geometrie: Lack (Klarlack), Kunststoff (matt, auch Innenraum),
    Metall, Leuchten, Scheiben. Dazu je Rad Reifen und Felge, je Achse ein Rohr.
    ===================================================================== */
-import { CARS, WINCH, CARGO, TRAILER, clamp, lerp, smooth, rgb } from './config.js';
+import { CARS, WINCH, CARGO, LUMBER, cargoOf, TRAILER, clamp, lerp, smooth, rgb } from './config.js';
 import { Build, roundPoly } from './geo.js';
 import { cutFace, SCALE } from './forest.js';
 import { PLASTIC, BLACK, CABIN, SEAT, LINER, CHROME, STEEL, WARM, REFLECT, RED, AMBER, SIDES, list, flare, wheelhouse, skin, seam, strip, bumper, eye, plate, seat, steering, fairlead, carcass, tyreGeo, wheelRim } from './parts.js';
@@ -305,6 +305,7 @@ export function buildFrame(P, cargo) {
     lamp.box(e * 0.54, 0.5, -1.0, 0.055, 0.035, 0.012, 0xb8b4aa); for (const z of [-1.5, -2.7]) lamp.box(e * 0.455, 0.43, z, 0.012, 0.035, 0.08, AMBER);
   }
   steel.box(0, 0.42, -3.09, 1.44, 0.045, 0.03, RAIL); plate(steel, 0, 0.32, -3.1, -1, 0.34, 0.1);
+  if (!CARGO[cargo]) return;                                   // der leere Anhänger kommt ohne Gurte: die Rungen halten das Holz
   // Spanngurte: folgen den äußeren Stämmen, Ratsche links
   const s = stack(CARGO[cargo].logs), top = s.rows.length - 1, half = k => (s.rows[k] - 1) / 2 * s.gap, y = k => BED + s.r + k * s.up, q = s.r + 0.006;
   for (const z of [-1.62, -2.56]) {
@@ -314,28 +315,50 @@ export function buildFrame(P, cargo) {
   }
 }
 /* Stämme: leicht krumm, jeder anders lang, Stirnseiten mit Jahresringen */
-export function buildLogs(cargo) {
-  const bark = new Build(SCALE.bark), cut = new Build(), turn = p => [-p[2], p[1], p[0]];
-  stack(CARGO[cargo].logs).logs.forEach(([x, y, r], n) => {
-    const b = new Build(SCALE.bark), c = new Build(), seg = 11, l = 1.02 + 0.035 * Math.sin(n * 4.3), mid = -2.12 + 0.03 * Math.sin(n * 7.1), bow = 0.006 * Math.sin(n * 2.7), at = [-1, -0.45, 0.1, 0.55, 1];
+export const buildLogs = cargo => logSet(stack(CARGO[cargo]?.logs || LUMBER.empty.maxLogs).logs);
+/* Plätze der Stämme auf der Pritsche des Dreiachsers, bezogen auf den Schwerpunkt des Autos: 8 unten, 6 in den Lücken darüber */
+export const BED_SLOTS = list(14, i => { const top = i > 7, n = top ? i - 8 : i; return [(n - (top ? 2.5 : 3.5)) * 0.229, top ? 0.752 : 0.555, 0.114 * (0.95 + 0.05 * Math.sin(i * 5))]; });
+/* bark.marks = Ecken bis einschließlich Stamm n [Rinde, Schnittflächen], damit ein Stapel Stamm für Stamm wachsen kann */
+export function logSet(slots, centre = -2.12) {
+  const bark = new Build(SCALE.bark), cut = new Build(), marks = [[0, 0]], turn = p => [-p[2], p[1], p[0]];
+  slots.forEach(([x, y, r], n) => {
+    const b = new Build(SCALE.bark), c = new Build(), seg = 11, l = 1.02 + 0.035 * Math.sin(n * 4.3), mid = centre + 0.03 * Math.sin(n * 7.1), bow = 0.006 * Math.sin(n * 2.7), at = [-1, -0.45, 0.1, 0.55, 1];
     // entlang x gebaut (daran richten sich Rinde und cutFace aus), dann nach z gedreht
     b.round('x', y, -x, 1).loft(at.map(t => list(seg, i => { const a = i / seg * Math.PI * 2, k = r * (1 - 0.035 * t); return [mid + t * l, y + bow * (1 - t * t) + Math.cos(a) * k, -x + Math.sin(a) * k]; })), [0x6b5644, 0x5f4d3d, 0x75604c, 0x665646][n * 3 % 4]);
     for (const e of SIDES) cutFace(c, 'x', mid + e * (l + 0.001), y, -x, r * (1 - 0.035 * e) * 0.975, seg, e, n % 3 ? 0xb0946c : 0xc4a67a);
-    bark.add(b, turn); cut.add(c, turn);
+    bark.add(b, turn); cut.add(c, turn); marks.push([bark.pos.length / 3, cut.pos.length / 3]);
   });
-  return { bark, cut };
+  bark.marks = marks; return { bark, cut };
+}
+/* Stapel aus eigenen Stämmen: gezeigt wird nur ein Ausschnitt derselben Geometrie, ein Stamm mehr kostet keinen Draw Call.
+   pale = Bitmaske der Birken, sie bekommen einen hellen Rindenton */
+export function growing(bark, ends, marks) {
+  let shown = -1, tint = 0; const C = bark.geometry.attributes.color, base = C.array.slice(), [br, bg, bb] = [2.1, 2.5, 3.0];
+  return (n, pale) => {
+    if (pale !== tint) {
+      for (let i = 0; i + 1 < marks.length; i++) { const on = pale >> i & 1; if (on === (tint >> i & 1)) continue; for (let v = marks[i][0]; v < marks[i + 1][0]; v++) { C.array[v * 3] = base[v * 3] * (on ? br : 1); C.array[v * 3 + 1] = base[v * 3 + 1] * (on ? bg : 1); C.array[v * 3 + 2] = base[v * 3 + 2] * (on ? bb : 1); } }
+      tint = pale; C.needsUpdate = true;
+    }
+    if (n === shown) return; shown = n; bark.visible = ends.visible = n > 0; bark.geometry.setDrawRange(0, marks[n][0]); ends.geometry.setDrawRange(0, marks[n][1]);
+  };
+}
+/* Ladefläche mit eigenen Stämmen als Teil des Fahrzeugmodells */
+export function makeBed(THREE, model, mats) {
+  const L = logSet(BED_SLOTS, LUMBER.bed.ural.z), a = new THREE.Mesh(L.bark.geo(0.5), mats.bark), b = new THREE.Mesh(L.cut.geo(), mats.cut);
+  a.castShadow = a.receiveShadow = b.receiveShadow = true; model.grp.add(a, b); model.wood = growing(a, b, L.bark.marks); model.wood(0, 0);
 }
 export function makeTrailer(THREE, scene, tex, glossy, mats) {
   const S = TRAILER, grp = new THREE.Group(), inner = new THREE.Group(), dirt = new Dirt(), U = dirtUniforms(THREE, tex, [-S.axle, -S.axle, 0.36, 0.42], [0.36, 0.62]), std = o => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
   const steel = glossy(dirty(std({ roughness: 0.66, metalness: 0.45 }), U), 0.7), shiny = glossy(dirty(std({ roughness: 0.36, metalness: 0.85 }), U), 0.9), light = glossy(dirty(std({ roughness: 0.16, metalness: 0 }), U, null, 'LAMP'), 0.9);
   const part = (mat, cast) => { const m = new THREE.Mesh(undefined, mat); m.castShadow = cast; m.receiveShadow = true; inner.add(m); return m; };
+  let own = null;                                            // eigene Stämme auf dem leeren Anhänger
   const body = part(steel, true), bright = part(shiny, false), lamps = part(light, false), logs = part(mats.bark, true), ends = part(mats.cut, false), sets = new Map();
   grp.add(inner); grp.visible = false; scene.add(grp);
   const load = key => {                                      // beide Ladungen entstehen beim ersten Mal und bleiben
-    if (!sets.has(key)) { const P = { steel: new Build(), bright: new Build(), lamp: new Build() }, L = buildLogs(key); buildFrame(P, key); sets.set(key, [P.steel.geo(0.75), P.bright.geo(0.75), P.lamp.geo(0.8), L.bark.geo(0.5), L.cut.geo()]); }
-    [body.geometry, bright.geometry, lamps.geometry, logs.geometry, ends.geometry] = sets.get(key); inner.position.set(0, -CARGO[key].comH, S.com);
+    if (!sets.has(key)) { const P = { steel: new Build(), bright: new Build(), lamp: new Build() }, L = buildLogs(key); buildFrame(P, key); sets.set(key, [P.steel.geo(0.75), P.bright.geo(0.75), P.lamp.geo(0.8), L.bark.geo(0.5), L.cut.geo()]); if (key === 'empty') own = L.bark.marks; }
+    [body.geometry, bright.geometry, lamps.geometry, logs.geometry, ends.geometry] = sets.get(key); inner.position.set(0, -cargoOf(key).comH, S.com); logs.visible = ends.visible = true; if (key === 'empty' && !grow) grow = growing(logs, ends, own);
   };
-  load('heavy'); load('light');
+  let grow = null; load('heavy'); load('light');
   const rb = new Build(); wheelRim(rb, 'steel', S.W, S.R); const tyre = tyreGeo(THREE, S.W, S.R, 0.5), rim = rb.geo(0.8);
   const wheels = SIDES.map(e => {
     const spin = new THREE.Group(), own = { smear: { value: 0 }, wheelR: { value: S.R } }, a = new THREE.Mesh(tyre, dirty(std({ roughness: 1, bumpMap: tex.tyre.detail, bumpScale: 0.012, roughnessMap: tex.tyre.detail }), U, own)), r = new THREE.Mesh(rim, glossy(dirty(std({ roughness: 0.5, metalness: 0.6 }), U, own), 0.8));
@@ -357,6 +380,7 @@ export function makeTrailer(THREE, scene, tex, glossy, mats) {
     draw(car, dt) {
       const t = car.trailer, on = t.on; grp.visible = shade.mesh.visible = on; for (const k in balls) balls[k].visible = on && k === car.key && !car.parked; if (!on) return;   // parked: auf dem Hof steht er ohne Zugwagen
       if (key !== t.key) { key = t.key; load(key); }
+      if (key === 'empty') { inner.position.y = -t.comH; grow(t.logs, t.pale); }
       const ball = balls[car.key]; ball.position.set(car.p[0], car.p[1], car.p[2]); ball.quaternion.set(car.q[0], car.q[1], car.q[2], car.q[3]);
       grp.position.set(t.p[0], t.p[1], t.p[2]); grp.quaternion.set(t.q[0], t.q[1], t.q[2], t.q[3]);
       seen.speed = t.speed; for (let n = 0; n < 4; n++) seen.wheels[n] = t.wheels[n & 1];
@@ -410,5 +434,6 @@ export function drawCar({ models, shade, trailer }, car, dt) {
     const l = car.wheels[a * 2], r = car.wheels[a * 2 + 1], yl = l.ay - l.len, yr = r.ay - r.len;
     M.axles[a].position.set(0, (yl + yr) / 2, l.az); M.axles[a].rotation.z = Math.atan2(yl - yr, s.track);
   }
+  if (M.wood) M.wood(car.logs, car.pale);
   shade(car); trailer.draw(car, dt);
 }

@@ -9,7 +9,7 @@ import { map } from './maps.js';
 
 export const MUD_MAX = 110, SMOKE_MAX = 24, SPRAY_MAX = 150;
 /* Anteil der Partikel je Qualitätsstufe (level in main.js) */
-const LEVELS = [{ mud: 1, smoke: 1, spray: 1 }, { mud: 0.45, smoke: 0.5, spray: 0.5 }, { mud: 0, smoke: 0, spray: 0.2 }];
+const LEVELS = [{ mud: 1, smoke: 1, spray: 1, wood: 1 }, { mud: 0.45, smoke: 0.5, spray: 0.5, wood: 0.55 }, { mud: 0, smoke: 0, spray: 0.2, wood: 0.25 }];   // wood = Späne, Nadeln und Staub beim Holzmachen
 /* Auspuffende im Fahrzeugmodell: hinten rechts, knapp über dem Unterboden. Beim Lastwagen das Rohr hinter dem Fahrerhaus, es bläst nach oben */
 export function tailpipe(key) {
   if (key === 'ural') return STACK;
@@ -17,7 +17,7 @@ export function tailpipe(key) {
   return key === 'starter' ? [-0.48, s.clear - s.comH + 0.09, zr - 0.6] : [-0.55, s.clear - s.comH + 0.14, zr - 0.76];
 }
 const TAIL = { starter: tailpipe('starter'), fourby: tailpipe('fourby'), ural: tailpipe('ural') };
-const WET = rgb(0x32281d), DUST = rgb(0x786850);
+const WET = rgb(0x32281d), DUST = rgb(0x786850), CHIP = rgb(0xd0ae78), NEEDLE = rgb(0x55633a);
 
 const SMOKE_VERT = `
 attribute float size; attribute float alpha; uniform float px; varying float vA;
@@ -47,7 +47,7 @@ export function createEffects(THREE, scene, water = false) {
   smoke.onBeforeRender = renderer => { smokeMat.uniforms.px.value = renderer.domElement.height / 2; };
   const SMOKE_LIFE = 1.5;
 
-  let nMud = 0, nSmoke = 0, mudDebt = 0, smokeDebt = 0, calm = 0, q = LEVELS[0];
+  let nMud = 0, nSmoke = 0, mudDebt = 0, smokeDebt = 0, calm = 0, chipDebt = 0, q = LEVELS[0];
 
   function throwClod(car, w, power, deep) {
     if (nMud >= MUD_MAX * q.mud) return;
@@ -87,6 +87,23 @@ export function createEffects(THREE, scene, water = false) {
     clods.instanceMatrix.needsUpdate = true;
   }
 
+  /* ---------- Holzarbeit: Späne, Nadeln und Staub nehmen Plätze aus denselben zwei Töpfen ---------- */
+  function bit(x, y, z, vx, vy, vz, tone, s) {
+    if (nMud >= MUD_MAX * q.wood) return; const i = nMud++, k = i * 3, f = 0.75 + Math.random() * 0.45;
+    mp[k] = x; mp[k + 1] = y; mp[k + 2] = z; mv[k] = vx; mv[k + 1] = vy; mv[k + 2] = vz; life[i] = 1.6; size[i] = s; ang[i] = Math.random() * 6.28; spin[i] = (Math.random() - 0.5) * 26; yaw[i] = Math.random() * 6.28;
+    for (let c = 0; c < 3; c++) C[k + c] = tone[c] * f; clods.instanceColor.needsUpdate = true;
+  }
+  /* Späne aus dem Schnitt, dx, dz = Auswurfrichtung */
+  function chips(x, y, z, dx, dz, dt) {
+    chipDebt = Math.min(6, chipDebt + dt * 58 * q.wood);
+    while (chipDebt >= 1) { chipDebt--; const v = 1.3 + Math.random() * 1.9, a = (Math.random() - 0.5) * 1.2; bit(x, y, z, dx * v - dz * a, 0.5 + Math.random() * 1.5, dz * v + dx * a, CHIP, 0.009 + 0.012 * Math.random()); }
+  }
+  /* Stoß entlang einer Linie von (x, z) nach (x + lx, z + lz): Nadeln fliegen hoch, darunter etwas Staub */
+  function burst(x, y, z, lx, lz, n, dust) {
+    for (let i = Math.round(n * q.wood); i > 0; i--) { const t = Math.random(); bit(x + lx * t + (Math.random() - 0.5) * 1.2, y + 0.15 + Math.random() * 0.5, z + lz * t + (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 2.4, 0.7 + Math.random() * 2.1, (Math.random() - 0.5) * 2.4, i % 4 ? NEEDLE : DUST, 0.014 + 0.02 * Math.random()); }
+    for (let i = Math.round(dust * q.wood); i > 0 && nSmoke < SMOKE_MAX * q.wood; i--) { const j = nSmoke++, k = j * 3, t = Math.random(); sp[k] = x + lx * t; sp[k + 1] = y + 0.15; sp[k + 2] = z + lz * t; sv[k] = (Math.random() - 0.5) * 1.3; sv[k + 1] = 0.1; sv[k + 2] = (Math.random() - 0.5) * 1.3; age[j] = 0; dark[j] = 0.2; }
+  }
+
   function puff(car, strength) {
     if (nSmoke >= SMOKE_MAX * q.smoke) return;
     const i = nSmoke++, k = i * 3, m = car.m, p = car.p, v = car.v, [x, y, z] = TAIL[car.key], out = 0.4 + 0.5 * strength, high = y > 0.5;
@@ -116,6 +133,7 @@ export function createEffects(THREE, scene, water = false) {
   }
   const spray = water ? createSpray(THREE, scene) : null;
   return {
+    chips, burst,
     step(car, dt) { stepMud(car, dt); stepSmoke(car, dt); if (spray) spray.step(car, dt, q.spray); },
     setLevel(n) { q = LEVELS[clamp(n, 0, LEVELS.length - 1)]; },
     get mud() { return nMud; }, get smoke() { return nSmoke; }, get spray() { return spray ? spray.count : 0; }
