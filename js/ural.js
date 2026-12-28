@@ -140,7 +140,7 @@ export function buildUral(s, P) {
   // Tiefer Zugbock: trägt den Kugelkopf auf Höhe der Anhängerdeichsel
   for (const x of [-0.13, 0.13]) trim.extrude([[zb + 0.42, -0.10], [zb - 0.02, -0.10], [zb - 0.02, -0.66], [zb + 0.08, -0.66]], [], 0.03, 0.004, IRON, (z, y, d) => [x - 0.015 + d, y, z]);
   trim.box(0, -0.585, zb + 0.03, 0.30, 0.13, 0.05, IRON); trim.box(0, -0.12, zb, 1.30, 0.13, 0.04, IRON); plate(trim, 0.34, 0.03, zb - 0.02, -1, 0.34, 0.10);
-  return { zf, zr, fb, arch: { y: s.R - s.comH, r: 0.62 }, rise: 0.42, zm };
+  return { zf, zr, fb, arch: { y: s.R - s.comH, r: 0.76 }, rise: 0.48, zm };
 }
 
 /* Anbauteile: verstärkte Winde mit Schutzbügel, Blattfeder-Paket mit zusätzlichen Lagen, Dämpfern und Unterlagen */

@@ -273,7 +273,7 @@ function stack(logs) {
   return { logs: out, rows, r, gap, up };
 }
 /* Fester Teil in vier Baugruppen. Gurte liegen über der jeweiligen Ladung */
-function buildFrame(P, cargo) {
+export function buildFrame(P, cargo) {
   const { steel, bright, lamp } = P, H = TRAILER.coupler, A = -TRAILER.axle, X = TRAILER.track / 2;
   // Deichsel: Mittelrohr mit Kupplungsmaul über der Kugel, zwei schräge Streben zu den Längsträgern
   steel.box(0, 0.43, -0.76, 0.075, 0.08, 1.12, FRAME); for (const e of SIDES) steel.tube([[e * 0.045, 0.43, -0.34], [e * 0.41, 0.42, -1.02], [e * 0.42, 0.42, -1.2]], 0.036, 6, FRAME);
@@ -314,7 +314,7 @@ function buildFrame(P, cargo) {
   }
 }
 /* Stämme: leicht krumm, jeder anders lang, Stirnseiten mit Jahresringen */
-function buildLogs(cargo) {
+export function buildLogs(cargo) {
   const bark = new Build(SCALE.bark), cut = new Build(), turn = p => [-p[2], p[1], p[0]];
   stack(CARGO[cargo].logs).logs.forEach(([x, y, r], n) => {
     const b = new Build(SCALE.bark), c = new Build(), seg = 11, l = 1.02 + 0.035 * Math.sin(n * 4.3), mid = -2.12 + 0.03 * Math.sin(n * 7.1), bow = 0.006 * Math.sin(n * 2.7), at = [-1, -0.45, 0.1, 0.55, 1];

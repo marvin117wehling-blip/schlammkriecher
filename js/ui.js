@@ -90,7 +90,7 @@ let camSide = 2.9, camNear = 1, sideNow = 0, freeT = 0;
 const HANG = { far: 2.7, up: 0.7, back: 2.1, side: 0.35, top: 4 };
 let hang = 0;
 /* 0 = Starter und 4x4, 1 = Dreiachser: Abstand, Höhe und Versatz wachsen mit Länge und Höhe des Autos, beim Umsteigen gleitend */
-const BULK = { far: 2.5, up: 0.75, side: 0.12, back: 0.5, hang: 0.9, tail: 0.6 };
+const BULK = { far: 2.4, up: 0.45, side: -0.1, back: 0.5, hang: 0.7, tail: 0.6, top: 2.7 };
 let bulk = 0;
 const bulkOf = car => clamp((car.spec.size[1] - 3.9) / 1.7, 0, 1);
 /* Um so viel muss die Kamera (x, y, z) steigen, damit ihr Blick auf das Ziel nicht durch Gelände läuft */
@@ -121,6 +121,7 @@ export function moveCam(camera, car, dt) {
   const dist = far * (camNear + (1 - camNear) * 0.8 * hang), side = camSide, x = p[0] - fx * dist + fz * side, z = p[2] - fz * dist - fx * side;
   let yy = p[1] + h0 + (1 - camNear) * (14 - 5 * hang);                                 // näher heran heißt auch höher: Blick von oben in die Rillen
   if (hang > 0) yy -= Math.max(0, yy - hardHeight(x, z) - HANG.top - BULK.up * bulk) * hang;   // bergauf liegt der Boden weiter hinten tiefer: nicht in die Zweige steigen
+  if (bulk > 0) yy -= Math.max(0, yy - hardHeight(x, z) - BULK.top) * bulk;                // unter den Zweigen bleiben
   yy += Math.min(3, groundLift(x, yy, z, p[0], p[1] + 0.2, p[2]));
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.2), kt = snap ? 1 : 1 - Math.exp(-dt * 7);
   if (snap) { cam.x = x; cam.y = yy; cam.z = z; }

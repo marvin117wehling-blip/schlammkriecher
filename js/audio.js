@@ -24,7 +24,7 @@ const SHOTS = 5;                                             // so viele Einzelg
    cut = Verschiebung des Tiefpasses (Hz), eng = Lautstärke, air = Ansaugung, gear, whine, pitch = Getriebe: Anteil in der Untersetzung, im normalen Gang, Tonhöhe,
    diesel 1 = eigene Schleife statt engine, damp = so viel dumpfer wird es im tiefen Wasser */
 const CAR = { idle: 23, rev: 50, body: [92, 190, 340], up: 0.32, down: 0.5, cut: 0, eng: 1, air: 1, gear: 1, whine: 0, pitch: 1, diesel: 0, damp: 0 };
-const TRUCK = { idle: 13, rev: 25, body: [74, 148, 262], up: 0.6, down: 0.85, cut: -90, eng: 1.12, air: 0.8, gear: 1.45, whine: 0.022, pitch: 0.74, diesel: 1, damp: 0.34 };
+const TRUCK = { idle: 13, rev: 25, body: [70, 128, 214], up: 0.6, down: 0.85, cut: -150, eng: 1.12, air: 0.8, gear: 1.45, whine: 0.022, pitch: 0.74, diesel: 1, damp: 0.34 };
 const VOICE = { ural: TRUCK };                               // alle anderen klingen wie CAR
 
 /* ---------- Klangschleifen (nahtlos: alles läuft am Ende in den Anfang hinein) ---------- */
@@ -66,7 +66,7 @@ const LOOPS = {
     for (let i = 0; i < 48; i++) {
       const at = Math.floor((i + rnd(0, 0.06)) / 16 * RATE), a = cyl[i % 8] * rnd(0.92, 1.06); let y = 0;
       for (let n = 0; n < 1900; n++) { const t = n / RATE; y += 0.16 * (rnd(-1, 1) - y); d[(at + n) % d.length] += a * (t / 0.0062 * Math.exp(1 - t / 0.0062) + 0.5 * y * Math.min(1, t / 0.006) * Math.exp(-t / 0.02)) * Math.min(1, (1900 - n) / 200); }
-      knock(d, at + 60, a * 0.55, 0.005, [[118, 1, 0.026], [236, 0.6, 0.016], [390, 0.22, 0.009]]);
+      knock(d, at + 60, a * 0.55, 0.005, [[62, 1.1, 0.034], [118, 0.75, 0.022], [196, 0.6, 0.013]]);
     }
   } },
   /* Ansaugen und Auspuffrauschen: ein weicher Luftstoß je Zündung, läuft im Takt mit engine */

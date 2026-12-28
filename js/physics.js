@@ -245,7 +245,7 @@ export class Vehicle {
     } else {
       this.rev = 0; this.revT = 0;
       if (thr > 0 && vf < -0.4) brake = 0.6;
-      if (thr < 0.02 && vf < 0.2) brake = 0.7 * (1 - smooth(0.08, 0.3, this.winch.load));   // hält am Hang von selbst, gibt unter Windenzug frei
+      if (thr < 0.02 && vf < (s.hold || 0.2)) brake = 0.7 * (1 - smooth(0.08, 0.3, this.winch.load));   // hält am Hang von selbst, gibt unter Windenzug frei
     }
     const dirDrive = this.rev > 0 ? -1 : 1, cmd = this.rev > 0 ? this.rev : thr;
 

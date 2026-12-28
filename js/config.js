@@ -31,12 +31,13 @@ export const CARS = {
     muDirt: 0.84, muMud: 0.60, fade: 0.22, digMul: 1.15, tread: 1, size: [1.74, 3.9, 1.85]
   },
   /* Dreiachser: wheelBase reicht bis zur Mitte der Tandemachse, tandem = Abstand der beiden Hinterachsen, frontShare gilt ebenso.
-     swing = Ausschlag des Balanciers (m), turn = Lenktempo (rad/s), hoops = Kreise für Hindernisse, sill = Reihen am Unterboden, driveMin 1 = Allrad fest, ford = Wattiefe, ab der die Anzeige warnt (m) */
+     swing = Ausschlag des Balanciers (m), turn = Lenktempo (rad/s), hoops = Kreise für Hindernisse, sill = Reihen am Unterboden, driveMin 1 = Allrad fest, ford = Wattiefe, ab der die Anzeige warnt (m),
+     hold = Tempo, unter dem die Bremse ohne Gas von selbst hält (m/s, sonst 0,2) */
   ural: {
     label: 'Taiga 6x6', mass: 4200, comH: 0.98, clear: 0.40, wheelBase: 3.3, tandem: 1.2, frontShare: 0.42, track: 1.62,
     R: 0.52, W: 0.36, contact: [0.32, 0.46], bar: ['2,4 bar', '0,9 bar'],
-    k: [76000, 60000], c: [7800, 6200], arb: 7000, travel: 0.31, swing: 0.12, steer: 0.47, turn: 0.72,
-    torque: 5400, power: 92000, vmax: 7.6, brake: 5600, canLow: true, canLock: true, driveMin: 1, hoops: 5, sill: 7, ford: 1.0,
+    k: [76000, 60000], c: [6000, 4200], arb: 7000, travel: 0.31, swing: 0.12, steer: 0.47, turn: 0.72,
+    torque: 5400, power: 92000, vmax: 7.6, brake: 5600, canLow: true, canLock: true, driveMin: 1, hoops: 5, sill: 7, ford: 1.0, hold: 0.5,
     muDirt: 0.84, muMud: 0.62, fade: 0.20, digMul: 1.1, tread: 1, size: [2.02, 5.6, 2.32]
   }
 };
