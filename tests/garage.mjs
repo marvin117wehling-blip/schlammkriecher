@@ -26,6 +26,8 @@ const rise = Math.round((buildSpec('starter', { ...NEW, lift: 1 }).clear - CARS.
 check(SHOP.starter.lift[1].info.includes(`+${rise} cm Bodenfreiheit`) && SHOP.fourby.lift[1].info.includes(`+${rise4} cm Bodenfreiheit`), 'Text der Höherlegung stimmt mit der Physik überein');
 check(SHARED.winch.every((s, n) => s.info.includes(`${buildWinch({ winch: n }).range} m Reichweite`)), 'Text der Winden stimmt mit der Physik überein');
 
+check(SHOP.starter && Object.keys(SHOP).length === 3 && !('base' in normalize({})), 'ein neuer Spielstand enthält noch keinen Hof-Ausbau');
+
 console.log('Neues Spiel, Verdienst, Kauf');
 const store = new Store(); let p = new Progress(store);
 check(p.car === 'starter' && p.credits === PAY.start && same(p.loadout(), NEW) && !p.data.cars.fourby && !p.notice, 'Neustart: Starter ab Werk, Start-Winde, kein 4x4', `${p.credits} Cr`);
