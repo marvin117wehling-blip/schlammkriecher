@@ -20,7 +20,12 @@ const GESTURES = ['pointerup', 'touchend', 'click', 'mousedown', 'keydown'];   /
 const RATE = 22050;                                          // reicht für dumpfe Klänge und rechnet sich schnell
 const VOLUME = 0.72;                                         // der Begrenzer liefert höchstens 1, am Ausgang bleibt also immer Luft
 const SHOTS = 5;                                             // so viele Einzelgeräusche gleichzeitig
-const IDLE = 23, REV = 50;                                   // Zündungen je Sekunde: Leerlauf und Zuwachs bis Höchstdrehzahl
+/* Motorcharakter. idle, rev = Zündungen je Sekunde im Leerlauf und Zuwachs bis Höchstdrehzahl, body = Resonanzen des Auspuffs (Hz), up, down = Trägheit der Drehzahl (s),
+   cut = Verschiebung des Tiefpasses (Hz), eng = Lautstärke, air = Ansaugung, gear, whine, pitch = Getriebe: Anteil in der Untersetzung, im normalen Gang, Tonhöhe,
+   diesel 1 = eigene Schleife statt engine, damp = so viel dumpfer wird es im tiefen Wasser */
+const CAR = { idle: 23, rev: 50, body: [92, 190, 340], up: 0.32, down: 0.5, cut: 0, eng: 1, air: 1, gear: 1, whine: 0, pitch: 1, diesel: 0, damp: 0 };
+const TRUCK = { idle: 13, rev: 25, body: [74, 148, 262], up: 0.6, down: 0.85, cut: -90, eng: 1.12, air: 0.8, gear: 1.45, whine: 0.022, pitch: 0.74, diesel: 1, damp: 0.34 };
+const VOICE = { ural: TRUCK };                               // alle anderen klingen wie CAR
 
 /* ---------- Klangschleifen (nahtlos: alles läuft am Ende in den Anfang hinein) ---------- */
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -52,6 +57,16 @@ const LOOPS = {
     for (let i = 0; i < 64; i++) {
       const at = Math.floor((i + rnd(0, 0.05)) / 40 * RATE), a = cyl[i % 4] * rnd(0.92, 1.06); let y = 0;
       for (let n = 0; n < 900; n++) { const t = n / RATE; y += 0.3 * (rnd(-1, 1) - y); d[(at + n) % d.length] += a * (t / 0.0021 * Math.exp(1 - t / 0.0021) + 0.55 * y * Math.min(1, t / 0.002) * Math.exp(-t / 0.009)); }
+    }
+  } },
+  /* Schwerer Diesel: 48 Zündungen mit 16 je Sekunde. Jede ist ein tiefer, runder Stoß mit dumpfem Nageln darüber, weich angesetzt.
+     Acht Zylinder, keiner wie der andere: das gibt im Standgas den schleppenden Takt. */
+  diesel: { sec: 3, fill(d) {
+    const cyl = [1, 0.70, 0.88, 0.62, 0.96, 0.74, 0.82, 0.66];
+    for (let i = 0; i < 48; i++) {
+      const at = Math.floor((i + rnd(0, 0.06)) / 16 * RATE), a = cyl[i % 8] * rnd(0.92, 1.06); let y = 0;
+      for (let n = 0; n < 1900; n++) { const t = n / RATE; y += 0.16 * (rnd(-1, 1) - y); d[(at + n) % d.length] += a * (t / 0.0062 * Math.exp(1 - t / 0.0062) + 0.5 * y * Math.min(1, t / 0.006) * Math.exp(-t / 0.02)) * Math.min(1, (1900 - n) / 200); }
+      knock(d, at + 60, a * 0.55, 0.005, [[118, 1, 0.026], [236, 0.6, 0.016], [390, 0.22, 0.009]]);
     }
   } },
   /* Ansaugen und Auspuffrauschen: ein weicher Luftstoß je Zündung, läuft im Takt mit engine */
@@ -179,7 +194,7 @@ export class Sound {
     this.holds = new Set(); this.touched = false; this.timer = 0; this.beat = -9; this.hitT = this.boomT = this.creakT = 0;
     this.rev = this.load = this.coast = this.clock = this.squish = this.grind = this.suck = this.road = this.firm = this.rub = this.reel = this.tight = this.flex = this.twist = 0;
     this.wash = this.logs = this.wood = this.knockT = this.tow = this.towTwist = this.towBend = 0; this.towing = false;
-    this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(4);   // letzter Stand der Schalter und Federn
+    this.wet = 0; this.spec = null; this.drive = this.low = this.aired = 0; this.comp = new Float64Array(6);   // letzter Stand der Schalter und Federn
   }
   get available() { return !this.broken; }
   get wanted() { return !this.broken && this.touched && !this.muted && this.holds.size === 0; }
@@ -247,7 +262,7 @@ export class Sound {
     // Handylautsprecher geben unter etwa 200 Hz kaum etwas wieder. Deshalb liegt der Klangkörper überall in den Tiefmitten.
     // Motor: Stöße → Auspuffresonanzen → leichte Sättigung → Tiefpass, der sich unter Last öffnet. Dazu Ansaugluft im selben Takt.
     const eg = gain(0, bus), elp = filter('lowpass', 260, 0.6, eg), drive = gain(0.8, shape(2, elp));
-    const e3 = filter('peaking', 340, 1.2, drive, 8), e2 = filter('peaking', 190, 1.5, e3, 9), e1 = filter('peaking', 92, 1.4, e2, 3), es = loop('engine', 0, e1);
+    const e3 = filter('peaking', 340, 1.2, drive, 8), e2 = filter('peaking', 190, 1.5, e3, 9), e1 = filter('peaking', 92, 1.4, e2, 3), ea = gain(1, e1), da = gain(0, e1), es = loop('engine', 0, ea), ds = loop('diesel', 0, da);
     const ag = gain(0, bus), af = filter('lowpass', 420, 0.8, ag), as = loop('breath', 0, af);
     const tg = gain(0, bus), ts = loop('gear', 0, filter('lowpass', 620, 0.6, tg));
     // Schlamm: reibendes Rauschen, Schmatzen und tiefes Saugen. Unterboden: Schleifen.
@@ -267,6 +282,7 @@ export class Sound {
     this.shots = []; for (let n = 0; n < SHOTS; n++) this.shots.push({ g: gain(0, bus), end: 0 });
 
     this.k = {
+      petrol: knob(ea.gain, 0.01, 0.2), diesel: knob(da.gain, 0.01, 0.2), dieselRate: knob(ds.playbackRate, 0.003, 0.05), body1: knob(e1.frequency, 1, 0.2), body2: knob(e2.frequency, 1, 0.2), body3: knob(e3.frequency, 1, 0.2),
       engRate: knob(es.playbackRate, 0.003, 0.05), airRate: knob(as.playbackRate, 0.003, 0.05), engCut: knob(elp.frequency, 6, 0.08), engDrive: knob(drive.gain, 0.02), eng: knob(eg.gain, 0.004),
       air: knob(ag.gain, 0.004, 0.1), airF: knob(af.frequency, 6, 0.1), gear: knob(tg.gain, 0.002, 0.12), gearRate: knob(ts.playbackRate, 0.006, 0.1),
       grind: knob(gg.gain, 0.004), grindF: knob(gf.frequency, 5), squelch: knob(sg.gain, 0.004), squelchRate: knob(ss.playbackRate, 0.01, 0.12),
@@ -285,7 +301,7 @@ export class Sound {
     if (!this.playing) return this.note(car);                // Stand von Schaltern und Federn merken, sonst klackt es nach der Pause
     try { this.mix(car, dt, hit, rub, this.ctx.currentTime, bump); } catch (e) { this.fail(e); }
   }
-  note(car) { this.spec = car.spec; this.drive = car.drive; this.low = car.low; this.aired = car.aired; for (let n = 0; n < 4; n++) this.comp[n] = Math.max(0, car.wheels[n].comp); }
+  note(car) { this.spec = car.spec; this.drive = car.drive; this.low = car.low; this.aired = car.aired; for (let n = 0; n < car.wheels.length; n++) this.comp[n] = Math.max(0, car.wheels[n].comp); }
   mix(car, dt, hit, rub, t, bump = 0) {
     // Totmann: bleibt die Spielschleife stehen, blendet der Ton von selbst aus statt zu dröhnen
     if (t - this.beat > 0.25) { this.beat = t; const g = this.guard.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1, t, 0.03); g.setTargetAtTime(0, t + 0.9, 0.08); }
@@ -295,38 +311,41 @@ export class Sound {
   /* --- Motor: Drehzahl folgt Rädern und Gas mit Schwungmasse, Last drückt sie, öffnet Ansaugung und Auspuff und macht den Klang rauer.
      Ohne Gas schiebt das Auto den Motor: dunkler und leiser. In der Low-Range dreht er bei gleichem Tempo 2,5-mal so hoch, das steckt schon in car.revs. --- */
   motor(car, dt, t) {
-    const k = this.k, low = car.low ? 1 : 0, climb = Math.max(0, car.m[5]) * (car.cmd > 0.02 ? 1 : 0), dig = smooth(0.03, 0.3, car.sink) * car.cmd;
+    const k = this.k, V = VOICE[car.key] || CAR, low = car.low ? 1 : 0, climb = Math.max(0, car.m[5]) * (car.cmd > 0.02 ? 1 : 0), dig = smooth(0.03, 0.3, car.sink) * car.cmd;
     const load = clamp(0.75 * car.effort + 1.1 * climb + 0.35 * dig + 0.3 * Math.min(1, car.bellyLoad) * car.cmd, 0, 1);
     this.load += (load - this.load) * ease(dt, load > this.load ? 0.18 : 0.28);
     const want = Math.max(0, Math.max(car.revs, 0.34 * car.cmd) - 0.12 * this.load * (1 - car.revs));
-    this.rev += (want - this.rev) * ease(dt, want > this.rev ? 0.32 : 0.5);
+    this.rev += (want - this.rev) * ease(dt, want > this.rev ? V.up : V.down);
     this.coast += (smooth(0.03, 0.25, this.rev) * (1 - smooth(0, 0.12, car.cmd)) - this.coast) * ease(dt, 0.25);
     this.clock = (this.clock + dt) % 628;                    // Standgas schwankt ganz leicht, ein Motor läuft nie wie ein Uhrwerk
-    const hunt = 1 + 0.016 * (1 - Math.min(1, this.rev * 4)) * (Math.sin(this.clock * 1.7) + 0.6 * Math.sin(this.clock * 4.1)), rate = (IDLE + REV * this.rev) / 40 * hunt;
-    k.engRate.set(rate, t); k.airRate.set(rate, t);
-    k.engCut.set(440 + 340 * this.load + 170 * this.rev + 40 * low - 230 * this.coast, t);
+    const hunt = 1 + 0.016 * (1 - Math.min(1, this.rev * 4)) * (Math.sin(this.clock * 1.7) + 0.6 * Math.sin(this.clock * 4.1)), rate = (V.idle + V.rev * this.rev) / 40 * hunt;
+    k.petrol.set(1 - V.diesel, t); k.diesel.set(V.diesel, t); k.body1.set(V.body[0], t); k.body2.set(V.body[1], t); k.body3.set(V.body[2], t);
+    this.wet += (V.damp * smooth(0.35, 0.75, car.wade) - this.wet) * ease(dt, 0.4); const dull = 1 - this.wet;   // tief im Wasser klingt der Lastwagen dumpfer
+    k.engRate.set(rate, t); k.dieselRate.set(rate * 2.5, t); k.airRate.set(rate, t);
+    k.engCut.set((440 + 340 * this.load + 170 * this.rev + 40 * low - 230 * this.coast + V.cut) * dull, t);
     k.engDrive.set(0.7 + 0.8 * this.load + 0.12 * low - 0.15 * this.coast, t);
-    k.eng.set(0.44 + 0.12 * this.load + 0.04 * this.rev - 0.1 * this.coast, t);
-    k.air.set(0.62 * this.load * (0.55 + 0.45 * this.rev), t); k.airF.set(330 + 300 * this.load + 120 * this.rev, t);
+    k.eng.set((0.44 + 0.12 * this.load + 0.04 * this.rev - 0.1 * this.coast) * V.eng * (1 - 0.4 * this.wet), t);
+    k.air.set(0.62 * this.load * (0.55 + 0.45 * this.rev) * V.air * dull, t); k.airF.set(330 + 300 * this.load + 120 * this.rev, t);
     // Untersetzung summt mit dem Tempo der Räder, unter Last etwas deutlicher
-    let v = 0; for (let n = 0; n < 4; n++) v += Math.abs(car.wheels[n].om) * car.spec.R / 4;
-    k.gear.set(low * smooth(0.15, 1.6, v) * (0.055 + 0.045 * this.load), t); k.gearRate.set(clamp(0.5 + 0.42 * v, 0.5, 2.1), t);
+    const N = car.wheels.length; let v = 0; for (let n = 0; n < N; n++) v += Math.abs(car.wheels[n].om) * car.spec.R / N;
+    k.gear.set((low * V.gear * (0.055 + 0.045 * this.load) + (1 - low) * V.whine * (0.5 + this.load)) * smooth(0.15, 1.6, v), t); k.gearRate.set(clamp(0.5 + 0.42 * v, 0.5, 2.1) * V.pitch, t);
   }
 
   /* --- Räder: je Rad Schlamm oder fester Boden --- */
   ground(car, dt, t) {
-    const k = this.k; let squish = 0, grind = 0, suck = 0, road = 0, firm = 0;
-    for (let n = 0; n < 4; n++) {
+    const k = this.k, N = car.wheels.length, q = 4 / N; let squish = 0, grind = 0, suck = 0, road = 0, firm = 0;
+    for (let n = 0; n < N; n++) {
       const w = car.wheels[n]; if (w.N < 50) continue;
       const slip = Math.abs(w.vs || 0), spin = Math.abs(w.om) * car.spec.R, deep = smooth(0.01, 0.24, w.sink), dry = 1 - w.mud;
       squish += w.mud * (0.25 + 0.75 * deep) * Math.min(1, spin / 1.6);
       grind += w.mud * (0.3 + 0.7 * deep) * Math.min(1, slip / 2.5 + spin * 0.06);
       suck += w.mud * smooth(0.05, 0.18, w.sink) * smooth(0.04, 0.4, spin) * (1 - smooth(1.4, 3.2, spin));   // langsam arbeitende, tiefe Räder
       if (dry < 0.02) continue;
-      road += dry * Math.min(1, spin / 6.5 + 0.12 * Math.max(0, slip - 0.3)) / 4;
-      const d = map.trailDist(w.wx, w.wz); firm += (0.45 * (1 - smooth(1.5, 2.9, d)) + 0.15 * (1 - smooth(0.25, 0.6, Math.abs(d - 0.8)))) / 4;   // Wiese 0, Weg 0,45, Spurrille 0,6
+      road += dry * Math.min(1, spin / 6.5 + 0.12 * Math.max(0, slip - 0.3)) / N;
+      const d = map.trailDist(w.wx, w.wz); firm += (0.45 * (1 - smooth(1.5, 2.9, d)) + 0.15 * (1 - smooth(0.25, 0.6, Math.abs(d - 0.8)))) / N;   // Wiese 0, Weg 0,45, Spurrille 0,6
     }
     // Schlamm setzt schnell ein und klingt langsamer aus, der Rollklang blendet dagegen: kein Umschalten an der Kante
+    squish *= q; grind *= q; suck *= q;                      // Mittel je Rad, auf vier Räder bezogen
     const moving = Math.min(1, Math.abs(car.speed) * 2), sq = Math.min(1, squish / 3 + 0.4 * Math.min(1, car.bellyLoad) * moving), gr = Math.min(1, grind / 2.5);
     this.squish += (sq - this.squish) * ease(dt, sq > this.squish ? 0.09 : 0.17); this.grind += (gr - this.grind) * ease(dt, gr > this.grind ? 0.09 : 0.14);
     this.suck += (Math.min(1, suck / 2) - this.suck) * ease(dt, 0.2); this.road += (road - this.road) * ease(dt, 0.12); this.firm += (firm - this.firm) * ease(dt, 0.35);
@@ -341,10 +360,10 @@ export class Sound {
 
   /* --- Wasser und Bohlen: Rauschen nach Wattiefe und Radtempo, im Stand plätschert es nur leise. Poltern je Rad auf Holz, auch am Anhänger --- */
   crossing(car, dt, t) {
-    const k = this.k; let wash = 0, logs = 0;
-    if (map.water.length) for (let n = 0; n < 4; n++) {
-      const w = car.wheels[n], spin = Math.abs(w.om) * car.spec.R; if (w.wade > 0) wash += smooth(0.02, 0.45, w.wade) * (0.16 + 0.84 * Math.min(1, spin / 3.2)) / 4;
-      if (w.N > 50 && map.floor(w.wx, w.wz) === FLOOR.wood) logs += Math.min(1, spin / 3.5) / 4;
+    const k = this.k, N = car.wheels.length; let wash = 0, logs = 0;
+    if (map.water.length) for (let n = 0; n < N; n++) {
+      const w = car.wheels[n], spin = Math.abs(w.om) * car.spec.R; if (w.wade > 0) wash += smooth(0.02, 0.45, w.wade) * (0.16 + 0.84 * Math.min(1, spin / 3.2)) / N;
+      if (w.N > 50 && map.floor(w.wx, w.wz) === FLOOR.wood) logs += Math.min(1, spin / 3.5) / N;
     }
     if (logs < 1 && map.water.length && car.trailer.on) for (const w of car.trailer.wheels) if (map.floor(w.wx, w.wz) === FLOOR.wood) logs += 0.12 * Math.min(1, Math.abs(car.trailer.speed) / 2.5);
     this.wash += (wash - this.wash) * ease(dt, wash > this.wash ? 0.18 : 0.4); this.logs += (Math.min(1, logs) - this.logs) * ease(dt, 0.12);
@@ -371,7 +390,7 @@ export class Sound {
     if (hit > 0.28 && hit > bump && this.hitT <= 0) { this.hitT = 0.3; const f = clamp((hit - 0.15) / 1.3, 0.12, 1); this.shot('thump', 0.4 + 0.9 * f, 1.15 - 0.3 * f + rnd(-0.05, 0.05), t); }
     // Einfedern: schnellstes Rad seit dem letzten Bild. Sprünge durch Reset oder Umbau zählen nicht.
     let fast = 0, twist = 0; const c = this.comp;
-    for (let n = 0; n < 4; n++) { const now = Math.max(0, car.wheels[n].comp), d = now - c[n]; c[n] = now; if (d > fast && d < 0.1) fast = d; twist += n === 0 || n === 3 ? now : -now; }
+    for (let n = 0; n < car.wheels.length; n++) { const now = Math.max(0, car.wheels[n].comp), d = now - c[n]; c[n] = now; if (d > fast && d < 0.1) fast = d; if (n < 4) twist += n === 0 || n === 3 ? now : -now; }
     fast /= dt; const punch = Math.max(smooth(0.45, 1.6, fast) * 0.6, smooth(0.05, 0.9, bump));
     if (punch > 0.05 && this.boomT <= 0) { this.boomT = 0.35; this.shot('boom', 0.18 + 0.8 * punch, 1.12 - 0.22 * punch + rnd(-0.05, 0.05), t); }
     // Knarzen: erst wenn das Fahrwerk deutlich verschränkt ist und sich dabei weiter verdreht
