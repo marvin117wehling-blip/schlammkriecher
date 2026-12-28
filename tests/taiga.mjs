@@ -78,16 +78,16 @@ const RUN = {
     const eye = { position: { set() {} }, lookAt() {} }, crown = {}; for (const k of ['pine', 'spruce', 'birch', 'anchor']) { const b = new Build(); CROWNS[k](b, true); crown[k] = b.pos; }
     const wood = [...map.trees().filter(o => o.near), ...anchors.filter(a => a.type === 'tree').map(a => ({ x: a.x, z: a.z, s: 1, yaw: a.x * 1.7 + a.z, kind: 'anchor' }))].map(o => { const c = Math.cos(o.yaw) * o.s, s = Math.sin(o.yaw) * o.s, y = map.hardHeight(o.x, o.z) + (o.lift || 0), P = crown[o.kind], W = new Float64Array(P.length); for (let i = 0; i < P.length; i += 3) { W[i] = o.x + P[i] * c + P[i + 2] * s; W[i + 1] = y + P[i + 1] * o.s; W[i + 2] = o.z - P[i] * s + P[i + 2] * c; } return { x: o.x, z: o.z, W }; });
     const cut = (W, a, d) => { for (let i = 0; i < W.length; i += 9) { const e1x = W[i + 3] - W[i], e1y = W[i + 4] - W[i + 1], e1z = W[i + 5] - W[i + 2], e2x = W[i + 6] - W[i], e2y = W[i + 7] - W[i + 1], e2z = W[i + 8] - W[i + 2], px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x, det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-9) continue; const tx = a[0] - W[i], ty = a[1] - W[i + 1], tz = a[2] - W[i + 2], u = (tx * px + ty * py + tz * pz) / det; if (u < 0 || u > 1) continue; const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue; const t = (e2x * qx + e2y * qy + e2z * qz) / det; if (t > 0 && t < 1) return true; } return false; };
-    const { car } = setup('fourby', 'none');
+    for (const key of ['fourby', 'ural']) { const { car } = setup(key, 'none');
     for (const cargo of ['none', 'heavy']) for (const [name, L] of [['Hauptlinie', main.filter(p => p.m > 2 && p.m < map.GOAL.m)], ['Bohlenspur', side1], ['Hangweg', side2]]) {
       car.hitch(cargo); let rays = 0, leaves = 0, trunk = 0, under = 0, lens = 99; const where = new Set();
       for (let i = 1; i < L.length; i++) {
         const p = L[i], q = L[i - 1]; car.place(p.x, p.z, Math.atan2(p.x - q.x, p.z - q.z)); snapCam(car); moveCam(eye, car, 0); const C = [cam.x, cam.y, cam.z], near = wood.filter(t => Math.hypot(t.x - C[0], t.z - C[2]) < 12), a = L[Math.min(L.length - 1, i + 7)]; if (C[1] < map.hardHeight(C[0], C[2]) + 0.4) under++;
         for (const t of near) if (Math.hypot(t.x - C[0], t.z - C[2]) < 5) for (let k = 0; k < t.W.length; k += 3) lens = Math.min(lens, Math.hypot(t.W[k] - C[0], t.W[k + 1] - C[1], t.W[k + 2] - C[2]));
-        for (const g of [[car.p[0], car.p[1] + 0.9, car.p[2]], [a.x, map.hardHeight(a.x, a.z) + 0.3, a.z], ...(car.trailer.on ? [[car.trailer.p[0], car.trailer.p[1] + 0.4, car.trailer.p[2]]] : [])]) { rays++; const d = g.map((v, k) => v - C[k]); if (near.some(t => cut(t.W, C, d))) { leaves++; where.add(`${p.x.toFixed(0)}/${p.z.toFixed(0)}`); } if (blocker(obst, ...C, ...g, 0, null)) trunk++; }
+        for (const g of [[car.p[0], car.p[1] + (key === 'ural' ? 1.2 : 0.9), car.p[2]], [a.x, map.hardHeight(a.x, a.z) + 0.3, a.z], ...(car.trailer.on ? [[car.trailer.p[0], car.trailer.p[1] + 0.4, car.trailer.p[2]]] : [])]) { rays++; const d = g.map((v, k) => v - C[k]); if (near.some(t => cut(t.W, C, d))) { leaves++; where.add(`${p.x.toFixed(0)}/${p.z.toFixed(0)}`); } if (blocker(obst, ...C, ...g, 0, null)) trunk++; }
       }
-      check(leaves / rays < 0.01 && trunk / rays < 0.04 && !under && lens > 0.6, name + (cargo === 'none' ? '' : ' mit Anhänger'), `${rays} Blicke, durch Zweige ${leaves}, hinter Stamm oder Fels ${trunk}, nächstes Blatt ${lens > 90 ? 'über 5' : lens.toFixed(1)} m${where.size ? ', bei ' + [...where].slice(0, 8).join(' ') : ''}`);
-    }
+      check(leaves / rays < 0.01 && trunk / rays < 0.04 && !under && lens > 0.6, (key === 'ural' ? 'Dreiachser, ' : '') + name + (cargo === 'none' ? '' : ' mit Anhänger'), `${rays} Blicke, durch Zweige ${leaves}, hinter Stamm oder Fels ${trunk}, nächstes Blatt ${lens > 90 ? 'über 5' : lens.toFixed(1)} m${where.size ? ', bei ' + [...where].slice(0, 8).join(' ') : ''}`);
+    } }
   },
   wasser() {
     console.log('Wasser');

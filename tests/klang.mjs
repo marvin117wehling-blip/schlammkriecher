@@ -82,7 +82,7 @@ function measure(d) {
 
 /* ---------- Fahrt mit Ton ---------- */
 /* x: gerade Fahrt entlang z auf der gerade gewählten Karte, sonst Hauptlinie des Forstwegs */
-async function studio(key, z, { x = null, off = 0, low = false, drive = key === 'fourby' ? 1 : 0, solo = null, anchors = [], cargo = 'none' } = {}) {
+async function studio(key, z, { x = null, off = 0, low = false, drive = key === 'starter' ? 0 : 1, solo = null, anchors = [], cargo = 'none' } = {}) {
   const s = new Sound(null, RenderAudio), on = {}; s.listen({ addEventListener: (n, f) => { on[n] = f; } }); on.pointerup(); await wait(1);
   const lineX = x === null ? T.pathX : () => x, car = new Vehicle(new MudField(map.tiles), map.obstacles(), anchors); car.setCar(key); car.place(lineX(z) + off, z, x === null ? T.pathYaw(z) : 0); car.low = low; car.drive = drive; car.hitch(cargo); s.note(car);
   if (solo) for (const k in s.k) if (['eng', 'air', 'gear', 'grind', 'squelch', 'suck', 'roll', 'pebble', 'rub', 'motor', 'click', 'timber', 'water', 'planks'].includes(k) && !solo.includes(k)) s.k[k].set = () => {};
@@ -145,6 +145,22 @@ console.log('Schlamm, Motor, Antrieb');
   check(e.v('gear') === 0, 'ohne Low-Range kein Getriebesummen'); const l = await studio('fourby', 22, { low: true }); l.run(2, 0.4); const g1 = l.v('gearRate'); l.run(3, 1); check(l.v('gear') > 0 && l.v('gear') < 0.12 && l.v('gearRate') > g1, 'Low-Range summt dezent mit dem Tempo', `${(g1 * 200).toFixed(0)} → ${(l.v('gearRate') * 200).toFixed(0)} Hz`);
 }
 
+console.log('Schwerer Diesel');
+{
+  const S = {}; for (const [name, key, z, sec, gas, opt] of [['Standgas', 'ural', 20, 4, 0, {}], ['Fester Weg', 'ural', 22, 6, 0.6, {}], ['Vollgas', 'ural', 22, 5, 1, {}], ['Wurzelhang', 'ural', 135, 8, 0.5, { low: true }], ['Tiefe Senke', 'ural', 88, 8, 0.8, { low: true, drive: 2 }], ['Verschränkung', 'ural', 312, 12, 0.6, { low: true, drive: 2, cargo: 'heavy' }]]) {
+    const q = await studio(key, z, opt); q.run(1); q.heard(); const n0 = q.c.nodes, m = measure(q.run(sec, gas)), h = q.heard(), n = Object.values(h).reduce((a, b) => a + b, 0); S[name] = { ...m, h };
+    check(m.nan === 0 && m.peak < 0.8 && q.c.drive < 1 && q.c.hard === 0 && q.c.bad === 0 && q.c.nodes - n0 === n && n <= sec * 2.5, `${name}: sauber, geglättet, nichts kappt`, `Spitze ${m.peak.toFixed(2)}, Begrenzer-Eingang ${q.c.drive.toFixed(2)} von 1, ${m.rms.toFixed(1)} dB, über 1 kHz ${m.high.toFixed(1)} dB, über 3 kHz ${m.high3.toFixed(1)} dB, ${list(h)}`);
+  }
+  check(S['Fester Weg'].high < -27 && S['Fester Weg'].high3 < -48 && S['Fester Weg'].spike < 0.08, 'fester Weg bleibt dumpf, kein Knistern', `größte Spitze ${S['Fester Weg'].spike.toFixed(3)}`);
+  /* Schwerpunkt der Tonhöhe oberhalb von 65 Hz, darunter gibt kein Handylautsprecher etwas wieder */
+  const EDGE = [65, 90, 130, 185, 260, 370, 520, 740, 1500], pitch = d => { const P = EDGE.map(f => power(highpass(d, f))); let c = 0, w = 0; for (let n = 0; n + 1 < P.length; n++) { const e = Math.max(0, P[n] - P[n + 1]); c += e * Math.log2(Math.sqrt(EDGE[n] * EDGE[n + 1])); w += e; } return 2 ** (c / w); };
+  const solo = ['eng', 'air'], hz = {}, fires = {}; for (const key of ['fourby', 'ural']) { const q = await studio(key, 22, { solo }); q.run(1.5); fires[key] = [q.v('engRate') * 40]; hz[key] = [pitch(q.run(3))]; q.run(2, 1); hz[key].push(pitch(q.run(3, 1))); fires[key].push(q.v('engRate') * 40); }
+  const two = (o, k) => o[k].map(v => v.toFixed(0)).join(' bis ');
+  check(fires.ural.every((v, n) => v < fires.fourby[n] * 0.7) && hz.ural.every((v, n) => v < hz.fourby[n] * 0.92), 'dreht langsamer und klingt tiefer als der 4x4, im Standgas und unter Last', `${two(fires, 'ural')} gegen ${two(fires, 'fourby')} Zündungen/s, Schwerpunkt ${two(hz, 'ural')} gegen ${two(hz, 'fourby')} Hz`);
+  const g = []; for (const key of ['fourby', 'ural']) { const q = await studio(key, 22, { low: true }); q.run(5, 0.6); g.push(q.v('gear')); } check(g[1] > g[0] * 1.15 && g[1] < 0.18, 'Untersetzung surrt etwas deutlicher', g.map(v => v.toFixed(3)).join(' → '));
+  const u = await studio('ural', 22); u.run(2); u.car.refit('fourby'); u.run(1.5); check(u.v('petrol') > 0.99 && u.v('diesel') < 0.01 && u.v('body1') === 92, 'nach dem Umsteigen wieder der alte Motor'); u.car.refit('ural'); u.run(1.5); check(u.v('diesel') > 0.99 && u.c.hard === 0, 'und zurück, weich übergeblendet');
+}
+
 console.log('Schalter und Fahrwerk');
 {
   const q = await studio('fourby', 22), { car, s } = q; q.run(0.5); q.heard();
@@ -185,6 +201,7 @@ console.log('Taiga: Furt und Knüppeldamm');
     check(m.nan === 0 && m.peak < 0.8 && q.c.drive < 1 && q.c.hard === 0 && q.c.bad === 0 && q.c.nodes - n0 === n, name + ': sauber, geglättet, nichts kappt', `Spitze ${m.peak.toFixed(2)}, über 1 kHz ${m.high.toFixed(1)} dB, über 3 kHz ${m.high3.toFixed(1)} dB`); check(knobs.every(k => top[k] > 0.12) && m.high < -20 && m.high3 < -40, name + ': hörbar und dumpf', knobs.map(k => `${k} ${top[k].toFixed(2)}`).join(', '));
     const s = await studio('fourby', z, { x, low: true, drive: 2, solo: knobs, ...opt }); s.s.shot = () => {}; const o = measure(s.run(sec, 0.7)); check(o.peak > 0.01 && o.high < -24 && o.high3 < -45 && o.spike < 0.05, name + ' allein: kein Zischen, kein Knistern', `${o.rms.toFixed(1)} dB, über 1 kHz ${o.high.toFixed(1)} dB, größte Spitze ${o.spike.toFixed(3)}`);
   }
+  for (const cargo of ['none', 'heavy']) { const q = await studio('ural', 104, { x: -10.24, low: true, drive: 2, cargo }); q.run(0.5, 0.7); const dry = q.v('engCut'); let wet = 9e9, top = 0; const m = measure(q.run(12, 0.7, () => { top = Math.max(top, q.v('water')); if (q.car.wade > 0.6) wet = Math.min(wet, q.v('engCut')); })); check(m.nan === 0 && m.peak < 0.8 && q.c.drive < 1 && q.c.hard === 0 && m.high < -20 && m.high3 < -40 && top > 0.12, `Dreiachser in der Furt${cargo === 'none' ? '' : ' mit Anhänger'}: sauber und dumpf`, `Spitze ${m.peak.toFixed(2)}, über 1 kHz ${m.high.toFixed(1)} dB`); check(wet < dry * 0.85, 'Auspuff klingt im tiefen Wasser gedämpfter', `Filter ${dry.toFixed(0)} → ${wet.toFixed(0)} Hz`); }
   const s = await studio('fourby', 118, { x: -10.24 }); s.run(3, 0); const calm = s.v('water'); s.car.input.gas = 0; s.run(4, 0.8); const go = Math.max(s.v('water'), s.s.wash); check(calm > 0.02 && calm < go * 0.95, 'im Stand plätschert es leiser als in Fahrt', `${calm.toFixed(2)} gegen ${go.toFixed(2)}`); s.car.place(0, 10, 0); s.run(3, 0); check(s.v('water') === 0, 'an Land wieder still');
   useMap('forst');
 }
