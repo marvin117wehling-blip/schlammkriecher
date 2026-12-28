@@ -57,6 +57,19 @@ export function landmarks(THREE, scene, mats, cast) {
 
   /* Forsthütte. Wände, Pfosten und Holz bleiben innerhalb des Hindernisses in track.js (zwei Kreise mit 1,75 m um x = ±1,05), nur das Dach ragt darüber hinaus */
   const spot = (geo, mat, o) => { const h = solid(geo, mat); h.position.set(o.x, Math.min(groundHeight(o.x - 1.5, o.z), groundHeight(o.x + 1.5, o.z)), o.z); h.rotation.y = o.yaw; return h; };
+  const glow = cabin(THREE, mats).map(([geo, mat]) => spot(geo, mat, HUT)).pop(); glow.receiveShadow = false; cast.pop();
+  /* Holzstapel zwischen zwei Pfählen, Stirnseiten mit Jahresringen */
+  const pile = new Build(SCALE.bark), cuts = new Build();
+  for (let r = 0; r < 4; r++) for (let k = 0; k < 5 - r; k++) {
+    const y = 0.18 + r * 0.275, z = (k - (4 - r) / 2) * 0.32, q = 0.145 + 0.02 * Math.sin(r * 5 + k * 3), d = 0.05 * Math.sin(k * 4 + r * 7);
+    pile.disc('x', d, y, z, q, q, 2.5, 10, [0x6b5644, 0x5f4d3d, 0x75604c][(r + k) % 3]); for (const e of [-1, 1]) cutFace(cuts, 'x', d + e * 1.252, y, z, q * 0.97, 10, e, (r * 2 + k) % 3 ? 0xb0946c : 0xc4a67a);
+  }
+  for (const x of [-0.8, 0.8]) for (const e of [-1, 1]) pile.tube([[x, -0.2, e * 0.82], [x, 0.7, e * 0.85]], 0.045, 6, 0x5a4a3b);
+  spot(pile.geo(0.5), mats.bark, PILE); spot(cuts.geo(), mats.cut, PILE);
+}
+
+/* Blockhütte um den Nullpunkt, Tür und Veranda zeigen nach −z. Liefert [Geometrie, Material] je Baugruppe, zuletzt die leuchtenden Fenster. Steht auch auf dem Hof (yardlook.js) */
+export function cabin(THREE, mats) {
   const logs = new Build(SCALE.bark), hut = new Build(SCALE.plank), stone = new Build(SCALE.rock), ends = new Build(), LOG = 0x7d6248, F = -0.62, Bk = 1.5;
   stone.box(0, 0.0, 0.42, 4.3, 0.62, 2.5, 0x79746a).box(1.25, 3.0, 0.75, 0.5, 2.4, 0.5, 0x7d776b).box(1.25, 4.22, 0.75, 0.6, 0.12, 0.6, 0x66615a);
   hut.flat(0).box(0, 0.24, -1.12, 4.1, 0.1, 1.0, 0x77614a);                                                                 // Veranda
@@ -87,13 +100,6 @@ export function landmarks(THREE, scene, mats, cast) {
   win(0.85, 1.42, F - 0.14, 0.8, 0.72, 0); win(-2.06, 1.42, 0.45, 0.7, 0.66, 1);
   hut.box(0.85, 0.52, F - 0.42, 1.3, 0.07, 0.3, 0x86705a); for (const e of [-1, 1]) hut.box(0.85 + e * 0.5, 0.39, F - 0.42, 0.08, 0.2, 0.26, 0x6b5540);        // Bank unter dem Fenster
   for (let r = 0; r < 4; r++) for (let k = 0; k < 6; k++) { const x = -1.82 + k * 0.115, y = 0.36 + r * 0.115; logs.disc('z', x, y, F - 0.35, 0.056, 0.056, 0.34, 6, 0x6a5846); }                   // Brennholz an der Wand
-  spot(logs.geo(0.5), mats.bark, HUT); spot(hut.geo(0.6), mats.plank, HUT); spot(stone.geo(0.6), mats.rock, HUT); const glow = spot(lit.geo(), new THREE.MeshBasicMaterial({ vertexColors: true }), HUT); glow.receiveShadow = false; cast.pop();
-  /* Holzstapel zwischen zwei Pfählen, Stirnseiten mit Jahresringen */
-  const pile = new Build(SCALE.bark), cuts = new Build();
-  for (let r = 0; r < 4; r++) for (let k = 0; k < 5 - r; k++) {
-    const y = 0.18 + r * 0.275, z = (k - (4 - r) / 2) * 0.32, q = 0.145 + 0.02 * Math.sin(r * 5 + k * 3), d = 0.05 * Math.sin(k * 4 + r * 7);
-    pile.disc('x', d, y, z, q, q, 2.5, 10, [0x6b5644, 0x5f4d3d, 0x75604c][(r + k) % 3]); for (const e of [-1, 1]) cutFace(cuts, 'x', d + e * 1.252, y, z, q * 0.97, 10, e, (r * 2 + k) % 3 ? 0xb0946c : 0xc4a67a);
-  }
-  for (const x of [-0.8, 0.8]) for (const e of [-1, 1]) pile.tube([[x, -0.2, e * 0.82], [x, 0.7, e * 0.85]], 0.045, 6, 0x5a4a3b);
-  spot(pile.geo(0.5), mats.bark, PILE); spot(cuts.geo(), mats.cut, PILE); spot(ends.geo(), mats.cut, HUT);
+
+  return [[logs.geo(0.5), mats.bark], [hut.geo(0.6), mats.plank], [stone.geo(0.6), mats.rock], [ends.geo(), mats.cut], [lit.geo(), new THREE.MeshBasicMaterial({ vertexColors: true })]];
 }
