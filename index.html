@@ -43,6 +43,7 @@
 </div>
 
 <button class="sw" id="bHook"><small>Winde</small><b>Einhängen</b></button>
+<button class="sw" id="bOut" aria-disabled="true"><small>Zu Fuß</small><b>Aussteigen</b></button>
 <div id="steer">
   <button class="big" id="bL" aria-label="Nach links lenken"><svg viewBox="0 0 24 24"><path d="M16 4v16L5 12z"/></svg></button>
   <button class="big" id="bR" aria-label="Nach rechts lenken"><svg viewBox="0 0 24 24"><path d="M8 4v16l11-8z"/></svg></button>
@@ -56,9 +57,18 @@
     <div class="fill" id="gasF"></div><div class="ticks"></div><div class="cap">Gas</div><div class="grip" id="gasG">0</div>
   </div>
 </div>
+<div id="walk">
+  <div id="fInfo"><b>Zu Fuß</b><span id="fWood"></span><span id="fCar"></span></div>
+  <div id="stick" role="group" aria-label="Gehen: in die gewünschte Richtung ziehen"><i id="knob"></i></div>
+  <div id="fDo">
+    <button class="big off" id="bEnter" aria-disabled="true">Einsteigen<small>am Fahrzeug</small></button>
+    <button id="act" class="off" aria-disabled="true"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="55"/><circle id="ring" cx="60" cy="60" r="55" pathLength="100"/></svg><b id="actT">Säge</b><small id="actS"></small></button>
+  </div>
+</div>
 <div id="yard">
   <div id="yTop"><b>Mein Hof</b><span id="yCredits"></span><small id="yInfo"></small></div>
   <div id="yCars" role="group" aria-label="Fahrzeug wählen"></div>
+  <button id="ySell" hidden><span id="ySellT"></span><small id="ySellS"></small></button>
   <div id="yGo"><button id="yDrive">Rangieren</button><button id="yTour">Auf Tour<small>Zuletzt: <span id="yRoute"></span></small></button></div>
 </div>
 <aside id="sheet" aria-labelledby="sTitle" hidden>
@@ -66,7 +76,7 @@
   <div id="sBody"></div>
 </aside>
 <div id="arrive" role="status" hidden>
-  <p><b id="arriveT"></b><span id="earned"></span></p>
+  <p><b id="arriveT"></b><i id="ownWood"></i><span id="earned"></span></p>
   <button id="goOn">Weiterfahren</button><button id="toYard">Zum Hof</button><button id="toGarage">Garage</button><button id="again">Neustart</button>
 </div>
 <div id="garage" role="dialog" aria-modal="true" aria-label="Garage" hidden>

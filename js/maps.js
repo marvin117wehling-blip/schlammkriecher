@@ -16,6 +16,7 @@
      anchors, obstacles()                         Winden-Anker und Hindernisse als stehende Zylinder
      roots, slabs, slabShape                      überfahrbare Wurzeln und Steine für die Darstellung
      scenery, trees(), scatter()                  Standorte von Wald, Felsen und Bewuchs (null = Vorgabe in forest.js)
+     cuts                                         Holzeinschlag: Plätze mit markierten, fällbaren Bäumen (cuts.js), fehlt auf dem Hof
      birchBark                                    weiße Birkenrinde statt der allgemeinen Rinde
      decks, places                                nur Taiga: Bohlenwege und Standorte der Bauten
      biome                                        Himmel, Licht, Nebel, Sichtweite (far; optional view = je Qualitätsstufe kürzer)
@@ -29,6 +30,7 @@ import { PAY, PAY_TAIGA, FLOOR, rgb } from './config.js';
 import * as T from './track.js';
 import { build, LENGTH } from './taiga.js';
 import { hof } from './yard.js';
+import { FORST_CUTS, TAIGA_CUTS } from './cuts.js';
 
 const PEAT = { fresh: rgb(0x40362b), deep: rgb(0x17120e), high: rgb(0x6d5f4c) };
 const STILL = [0, 0];
@@ -41,13 +43,13 @@ const forst = {
     out[0] = x < xr ? x - xr : x > xl ? x - xl : 0; out[1] = z < T.Z_MIN ? z - T.Z_MIN : z > T.Z_MAX ? z - T.Z_MAX : 0;
   },
   START: T.START, CHECKPOINTS: T.CHECKPOINTS, GOAL: T.GOAL, Trip: T.Trip, anchors: T.ANCHORS, obstacles: T.trackObstacles,
-  roots: [...T.ROOTS, ...T.BANK_ROOTS], slabs: T.SLABS, slabShape: T.slabShape, scenery: T.SCENERY, trees: null, scatter: null, zone: Infinity,
+  roots: [...T.ROOTS, ...T.BANK_ROOTS], slabs: T.SLABS, slabShape: T.slabShape, scenery: T.SCENERY, trees: null, scatter: null, cuts: FORST_CUTS, zone: Infinity,
   /* Später Nachmittag, dünne Wolken, Dunst im Wald */
   biome: { horizon: 0xa8a390, zenith: 0x68757c, glow: 0xe0b67c, sun: [0.66, 0.56, 0.5], fog: [0.021, 0.021, 0.021], far: 86, dome: 78, env: 0.55,
     light: { sky: 0xb9c6cf, ground: 0x7d674d, power: 1.8, sun: 0xffe3c4, sunPower: 3.0 }, bake: { floor: [0.09, 0.066, 0.042], trees: [0.03, 0.034, 0.02], count: 90 }, leaf: [1, 1, 1] }
 };
 const taiga = {
-  key: 'taiga', name: 'Taiga & Furt', info: 'Furt, Torfmoor, Knüppeldamm und Felsanstieg mit zwei Gabelungen', goalName: 'Holzdepot', arrived: 'Am Taiga-Holzdepot angekommen.', intro: 'Durch die Furt und das Moor zum Holzdepot. Nimm dir Zeit.', length: LENGTH, hard: true, pay: PAY_TAIGA, load: build, zone: 40, coarse: 26, birchBark: true,
+  key: 'taiga', name: 'Taiga & Furt', info: 'Furt, Torfmoor, Knüppeldamm und Felsanstieg mit zwei Gabelungen', goalName: 'Holzdepot', arrived: 'Am Taiga-Holzdepot angekommen.', intro: 'Durch die Furt und das Moor zum Holzdepot. Nimm dir Zeit.', length: LENGTH, hard: true, pay: PAY_TAIGA, load: build, zone: 40, coarse: 26, birchBark: true, cuts: TAIGA_CUTS,
   /* Torf: fast schwarz und satt nass, wo er gepresst ist, trocken deutlich heller und matt. Oben am Fels gewöhnlicher Lehm. */
   tone: p => p.tz >= 47 || p.tz < 30 ? null : PEAT,
   /* Kühler, leicht diesiger Himmel, weite Sicht */

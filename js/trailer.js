@@ -9,7 +9,7 @@
 
    step() legt nichts an: alle Zwischenwerte liegen in festen Feldern.
    ===================================================================== */
-import { TUNE, CARGO, TRAILER as S, G, clamp, lerp, smooth } from './config.js';
+import { TUNE, LUMBER, cargoOf, TRAILER as S, G, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
 import { map } from './maps.js';
 import { wade, hullPoints } from './water.js';
@@ -42,7 +42,7 @@ const wheel = left => ({ left, ax: (left ? 1 : -1) * S.track / 2, ay: 0.06, az: 
 
 export class Trailer {
   constructor() {
-    this.on = false; this.key = 'none'; this.spec = S; this.mass = 0; this.comH = 0.7;
+    this.on = false; this.key = 'none'; this.spec = S; this.mass = 0; this.comH = 0.7; this.logs = 0; this.pale = 0;
     this.p = [0, 0, 0]; this.q = [0, 0, 0, 1]; this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.m = new Float64Array(9); this.I = [1, 1, 1];
     this.F = [0, 0, 0]; this.T = [0, 0, 0]; this.near = new Int32Array(24); this.nNear = 0; this.scan = 0;
     this.A = new Float64Array(9); this.B = new Float64Array(9); this.K = new Float64Array(9);
@@ -55,14 +55,24 @@ export class Trailer {
     this.v.fill(0); this.w.fill(0); this.pen.fill(0); this.speed = 0; this.bend = 0; this.twist = 0; this.pull = 0; this.nose = 0; this.snag = null; this.snagT = 0; this.scan = 0; this.age = 0;
     for (const w of this.wheels) { w.wade = 0; w.om = w.dx = w.dy = w.vs = w.stand = 0; w.gf = NaN; }
   }
-  /* Ladung aus CARGO aufnehmen. Danach align() rufen. */
+  /* Ladung aus CARGO oder den leeren Anhänger (LUMBER.empty) aufnehmen. Danach align() rufen. */
   load(key) {
-    const c = CARGO[key]; this.on = !!c?.mass; this.key = this.on ? key : 'none'; this.rest(); if (!this.on) return;
-    const m = this.mass = c.mass, h = c.comH, w = 1.3, l = 2.4; this.comH = h; this.hull = hullPoints(0.5, S.clear - h, S.com - 3, S.com - 0.9);
+    const c = cargoOf(key); this.logs = 0; this.pale = 0; this.on = !!c.mass; this.key = this.on ? key : 'none'; this.rest(); if (this.on) this.weigh(c.mass, c.comH, c.sag);
+  }
+  /* So viele eigene Stämme passen auf diesen Anhänger. Vorbeladene haben keinen Platz mehr */
+  get room() { return this.on && this.key === 'empty' ? LUMBER.empty.maxLogs : 0; }
+  /* n eigene Stämme im Gestell: Masse, Schwerpunkt, Trägheit und Federn wachsen mit, der Rahmen bleibt, wo er ist */
+  stow(n) {
+    if (!this.room) return; const c = LUMBER.empty, k = this.logs = clamp(n, 0, c.maxLogs), t = k / c.maxLogs, m = this.m, h = this.comH, a = this.wheels[0].len, b = this.wheels[1].len; this.weigh(c.mass + k * LUMBER.mass, lerp(c.comH, c.full.comH, t), lerp(c.sag, c.full.sag, t));
+    const up = this.comH - h; this.p[0] += m[1] * up; this.p[1] += m[4] * up; this.p[2] += m[7] * up;
+    for (const w of this.wheels) { w.len = (w.left ? a : b) + up; w.comp = w.rest - w.len; }
+  }
+  weigh(m, h, sagged) {
+    const w = 1.3, l = 2.4; this.mass = m; this.comH = h; this.hull = hullPoints(0.5, S.clear - h, S.com - 3, S.com - 0.9);
     this.I[0] = m * (l * l + h * h) / 12; this.I[1] = m * (l * l + w * w) / 12; this.I[2] = m * (w * w + h * h) / 10;
     for (const o of this.wheels) {
       const load = m * G * S.com / S.axle / 2, stat = o.ay + h - S.R;
-      o.k = load / c.sag; o.c = 0.9 * Math.sqrt(o.k * load / G); o.rest = stat + c.sag; o.minLen = Math.max(0.02, o.rest - S.travel); o.len = stat; o.comp = c.sag;
+      o.k = load / sagged; o.c = 0.9 * Math.sqrt(o.k * load / G); o.rest = stat + sagged; o.minLen = Math.max(0.02, o.rest - S.travel); o.len = stat; o.comp = sagged;
     }
   }
   yaw() { return Math.atan2(this.m[2], this.m[8]); }
@@ -204,7 +214,7 @@ export class Trailer {
     const ex = this.p[0] + bx - car.p[0] - ax, ey = this.p[1] + by - car.p[1] - ay, ez = this.p[2] + bz - car.p[2] - az;
     if (!(ex * ex + ey * ey + ez * ez < SOFT.lost * SOFT.lost)) return this.align(car, Number.isFinite(this.m[0]) ? this.yaw() : car.yaw());
     // Tempo beider Punkte am Ende dieses Schritts, noch ohne Kupplung
-    const A = this.A, B = this.B, K = this.K, ma = car.spec.mass, mb = this.mass, Fa = car.F, Fb = this.F, va = car.v, vb = this.v; inertia(A, a, car.I); inertia(B, b, this.I);
+    const A = this.A, B = this.B, K = this.K, ma = car.mass, mb = this.mass, Fa = car.F, Fb = this.F, va = car.v, vb = this.v; inertia(A, a, car.I); inertia(B, b, this.I);
     const pa = Wa[0] + dt * (A[0] * Ta[0] + A[1] * Ta[1] + A[2] * Ta[2]), qa = Wa[1] + dt * (A[3] * Ta[0] + A[4] * Ta[1] + A[5] * Ta[2]), sa = Wa[2] + dt * (A[6] * Ta[0] + A[7] * Ta[1] + A[8] * Ta[2]);
     const pb = Wb[0] + dt * (B[0] * Tb[0] + B[1] * Tb[1] + B[2] * Tb[2]), qb = Wb[1] + dt * (B[3] * Tb[0] + B[4] * Tb[1] + B[5] * Tb[2]), sb = Wb[2] + dt * (B[6] * Tb[0] + B[7] * Tb[1] + B[8] * Tb[2]);
     const pull = SOFT.k / (SOFT.c + dt * SOFT.k), give = 1 / (dt * (SOFT.c + dt * SOFT.k));

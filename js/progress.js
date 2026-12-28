@@ -3,7 +3,7 @@
    Teile, Fahrzeuge, Ausbau des Hofs, gewählte Ladung und Karte, erreichte Checkpoints je Karte, Speicherstand, Text-Backup, Sandbox.
    Preise und Stufen stehen in config.js (SHOP, SHARED, BASE, PAYS).
    ===================================================================== */
-import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, PAYS, CARGO, BASE, cargoBonus } from './config.js';
+import { SHOP, SHARED, CAR_PARTS, SHARED_PARTS, FULL, PAY, PAYS, CARGO, BASE, cargoBonus, woodSale } from './config.js';
 
 const KEY = 'schlammkriecher.stand', BAK = KEY + '.vorher', BROKEN = KEY + '.defekt', HOME = 'schlammkriecher.hofstart';
 const VERSION = 1, MAX_CREDITS = 999999, HEAD = 'SCHLAMM1';
@@ -28,9 +28,13 @@ const record = (raw, pay) => ({
 });
 /* Ausbau des Hofs. Vor dem ersten Kauf steht nichts davon im Spielstand (wie bei den späteren Fahrzeugen), alles beginnt auf Stufe 0 */
 const baseSlot = raw => Object.fromEntries(Object.keys(BASE).map(k => [k, int(obj(raw)[k], 0, BASE[k].stages.length - 1, 0)]));
+/* Eigenes Holz: gefällte Bäume, verkaufte Stämme und Fuhren, Stämme auf dem Hof. Steht erst nach dem ersten Baum im Spielstand */
+const WOOD = ['trees', 'logs', 'loads', 'stock'], woodSlot = raw => Object.fromEntries(WOOD.map(k => [k, int(obj(raw)[k], 0, MAX_CREDITS, 0)])), some = o => Object.values(o).some(n => n > 0);
+const isCargo = key => key === 'empty' || Object.hasOwn(CARGO, key);
+const NO_WOOD = Object.freeze(woodSlot(null));
 const NO_BASE = Object.freeze(baseSlot(null));
 export function normalize(raw) {
-  const r = obj(raw), cars = {}, base = baseSlot(r.base);
+  const r = obj(raw), cars = {}, base = baseSlot(r.base), wood = woodSlot(r.wood);
   for (const key in SHOP) {
     if (key === 'starter' || obj(r.cars)[key]) cars[key] = garageSlot(obj(r.cars)[key], key, CAR_PARTS);
     else if (key === 'fourby') cars[key] = null;             // spätere Fahrzeuge stehen erst nach dem Kauf im Spielstand, ältere Stände bleiben dadurch unverändert
@@ -38,11 +42,11 @@ export function normalize(raw) {
   return {
     v: VERSION, credits: int(r.credits, 0, MAX_CREDITS, PAY.start), car: typeof r.car === 'string' && Object.hasOwn(cars, r.car) && cars[r.car] ? r.car : 'starter',
     cars, shared: garageSlot(r.shared, 'starter', SHARED_PARTS),
-    cargo: typeof r.cargo === 'string' && Object.hasOwn(CARGO, r.cargo) ? r.cargo : 'none',
+    cargo: typeof r.cargo === 'string' && isCargo(r.cargo) ? r.cargo : 'none',
     ...record(r, PAY),
     map: typeof r.map === 'string' && Object.hasOwn(PAYS, r.map) ? r.map : 'forst',
     maps: Object.fromEntries(Object.keys(PAYS).filter(k => k !== 'forst').map(k => [k, record(obj(r.maps)[k], PAYS[k])])),
-    ...(Object.values(base).some(n => n > 0) ? { base } : {})
+    ...(some(base) ? { base } : {}), ...(some(wood) ? { wood } : {})
   };
 }
 function parse(text) {
@@ -130,7 +134,22 @@ export class Progress {
 
   /* Ladung ab dem nächsten Start, alle frei wählbar. Ob der Anhänger gerade dranhängt, weiß nur das Auto (car.trailer.on). */
   get cargo() { return this.now.cargo; }
-  setCargo(key) { if (!Object.hasOwn(CARGO, key)) return false; this.now.cargo = key; this.commit(); return true; }
+  setCargo(key) { if (!isCargo(key)) return false; this.now.cargo = key; this.commit(); return true; }
+
+  /* ---------- Eigenes Holz ---------- */
+  /* { trees, logs, loads, stock }: gefällte Bäume, verkaufte Stämme, verkaufte Fuhren, Stämme auf dem Hof */
+  get wood() { return this.now.wood || NO_WOOD; }
+  count(add) { const w = { ...this.wood }; for (const k in add) w[k] = int(w[k] + add[k], 0, MAX_CREDITS, 0); this.now.wood = w; this.commit(); }
+  felled() { this.count({ trees: 1 }); }
+  /* Stämme, die mit dem Auto auf den Hof kommen, liegen dort bis zum Verkauf */
+  stock(n) { if (n > 0) this.count({ stock: n }); }
+  /* Verkauft n frisch angelieferte Stämme. Liefert die Abrechnung aus woodSale(), in der Sandbox ohne Gutschrift */
+  sell(n) {
+    const s = woodSale(n, this.base.saw); if (!(n > 0)) return s;
+    if (!this.sandbox) { this.data.credits = Math.min(MAX_CREDITS, this.data.credits + s.sum); this.earned += s.sum; } this.count({ logs: n, loads: 1 }); return s;
+  }
+  /* Verkauft alles, was auf dem Hof liegt, genau einmal */
+  sellStock() { const n = this.wood.stock; if (!n) return null; this.now.wood = { ...this.wood, stock: 0 }; return this.sell(n); }
 
   /* Zuletzt gewählte Karte. Wie die Lautstärke eine Einstellung, deshalb gilt sie auch in der Sandbox und bleibt danach bestehen. */
   get map() { return this.data.map; }

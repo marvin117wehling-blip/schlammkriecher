@@ -2,7 +2,7 @@
    Fahrphysik – komplett ohne Three.js: Federung, Radlast, Schlupf,
    Sperre, Low-Range, Bodenfreiheit, Seilwinde. Der Anhänger steht in trailer.js.
    ===================================================================== */
-import { TUNE, CARS, WINCH, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
+import { TUNE, CARS, WINCH, LUMBER, LOW_RATIO, G, buildSpec, buildWinch, clamp, lerp, smooth } from './config.js';
 import { CELL, MUD_X0, MUD_Z0 } from './mudpatch.js';
 import { Trailer } from './trailer.js';
 import { map } from './maps.js';
@@ -134,7 +134,7 @@ export class Vehicle {
     this.input = { gas: 0, brake: 0, steer: 0, winch: 0 };
     this.wade = 0; this.wet = 0; this.hull = [];          // Wassertiefe an den Rädern (m) und eingetauchter Anteil des Rumpfs, siehe water.js
     this.aired = 0; this.drive = 0; this.low = false;      // drive: 0 = 2WD, 1 = 4WD, 2 = 4WD + Sperren
-    this.setCar('starter'); this.place(map.START.x, map.START.z, map.START.yaw);
+    this.handbrake = false; this.pale = 0; this.setCar('starter'); this.place(map.START.x, map.START.z, map.START.yaw);
   }
   /* fit = eingebaute Stufen { tyre, lift, drive, low, air, winch }, ohne Angabe gelten genau CARS und WINCH */
   setCar(key, fit) {
@@ -172,16 +172,23 @@ export class Vehicle {
     this.hull = hullPoints(w * 0.4, yb, zr - 0.2, zf + 0.35); this.wade = 0; this.wet = 0;
     this.steer = 0; this.rev = 0; this.revT = 0; this.belly = 0; this.bellyLoad = 0; this.stuckT = 0; this.state = 0; this.slip = 0; this.sink = 0; this.speed = 0;
     this.cmd = 0; this.revs = 0; this.effort = 0; this.hit = 0; this.rub = 0; this.bump = 0;
+    this.bed = LUMBER.bed[key] || null; this.dry = this.I; this.stow(0);
+  }
+  /* n Stämme auf der Ladefläche. Der Schwerpunkt des Autos bleibt der Bezugspunkt: Das Holz zählt als Masse an seinem Platz auf der Pritsche,
+     sein Gewicht drückt dort (Hebel in step) und verstärkt die Trägheit. Ohne Holz rechnet alles genau wie immer. */
+  stow(n) {
+    const b = this.bed, k = this.logs = b ? clamp(n, 0, b.maxLogs) : 0, m = this.extra = k * LUMBER.mass, y = this.bedY = k ? lerp(b.y[0], b.y[1], k / b.maxLogs) : 0, z = this.bedZ = k ? b.z : 0;
+    this.mass = this.spec.mass + m; this.I = k ? [this.dry[0] + m * (y * y + z * z + 0.4), this.dry[1] + m * (z * z + 0.6), this.dry[2] + m * (y * y + 0.3)] : this.dry;
   }
   /* Neue Karte (nach useMap): Schlamm, Hindernisse und Anker tauschen, Seil und Anhänger lösen, am Start absetzen */
   enter(mud, obstacles, anchors) {
-    this.mud = mud; this.obst = obstacles; this.winch.setAnchors(anchors); this.trailer.load('none');
+    this.mud = mud; this.obst = obstacles; this.winch.setAnchors(anchors); this.trailer.load('none'); this.stow(0); this.handbrake = false;
     this.steer = 0; this.slip = 0; this.sink = 0; this.belly = 0; this.bellyLoad = 0; this.place(map.START.x, map.START.z, map.START.yaw);
   }
   /* Umbau an Ort und Stelle: Lage bleibt, nur die Höhe folgt dem neuen Fahrwerk. Das Auto steht danach still. */
   refit(key, fit) {
-    const old = this.wheels, tread = this.spec.tread, h = this.spec.comH, m = this.m, same = key === this.key;
-    this.setCar(key, fit);
+    const old = this.wheels, tread = this.spec.tread, h = this.spec.comH, m = this.m, same = key === this.key, logs = this.logs;
+    this.setCar(key, fit); if (same) this.stow(logs);
     const up = this.spec.comH - h; this.p[0] += m[1] * up; this.p[1] += m[4] * up; this.p[2] += m[7] * up;
     this.v.fill(0); this.w.fill(0);
     if (same && this.spec.tread === tread) for (let n = 0; n < old.length; n++) this.wheels[n].clog = old[n].clog;
@@ -227,7 +234,8 @@ export class Vehicle {
 
   step(dt) {
     const s = this.spec, m = this.m, p = this.p, v = this.v, W = this.w, mud = this.mud, inp = this.input;
-    this.F[0] = 0; this.F[1] = -s.mass * G; this.F[2] = 0; this.T[0] = this.T[1] = this.T[2] = 0;
+    this.F[0] = 0; this.F[1] = -this.mass * G; this.F[2] = 0; this.T[0] = this.T[1] = this.T[2] = 0;
+    if (this.extra) { const g = this.extra * G; this.T[0] += (m[7] * this.bedY + m[8] * this.bedZ) * g; this.T[2] -= (m[1] * this.bedY + m[2] * this.bedZ) * g; }
     const ux = m[1], uy = m[4], uz = m[7];
     const vf = v[0] * m[2] + v[1] * m[5] + v[2] * m[8];
     this.speed = vf;
@@ -238,7 +246,8 @@ export class Vehicle {
 
     /* --- Bremse / Rückwärts: erst anhalten, dann nach kurzer Pause rückwärts --- */
     let brake = 0, thr = inp.gas;
-    if (inp.brake) {
+    if (this.handbrake) { brake = 1; thr = 0; this.rev = 0; this.revT = 0; }   // Handbremse, solange niemand am Steuer sitzt
+    else if (inp.brake) {
       if (this.rev > 0 || vf < 0.25) { this.revT += dt; } else this.revT = 0;
       if (this.revT > 0.3) this.rev = Math.min(0.5, Math.max(0.12, this.rev + dt * 0.35)); else brake = 1;
       thr = 0;
@@ -420,7 +429,7 @@ export class Vehicle {
     if (this.trailer.on) this.trailer.step(this, dt, brake);   // zuletzt: die Kupplung muss alle anderen Kräfte kennen
 
     /* --- Integration (halb-implizit) --- */
-    const im = dt / s.mass, F = this.F, T = this.T, I = this.I;
+    const im = dt / this.mass, F = this.F, T = this.T, I = this.I;
     v[0] += F[0] * im; v[1] += F[1] * im; v[2] += F[2] * im;
     const a = (m[0] * T[0] + m[3] * T[1] + m[6] * T[2]) / I[0], b = (m[1] * T[0] + m[4] * T[1] + m[7] * T[2]) / I[1], c = (m[2] * T[0] + m[5] * T[1] + m[8] * T[2]) / I[2];
     const damp = 1 - 0.25 * dt;

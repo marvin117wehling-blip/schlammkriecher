@@ -65,8 +65,9 @@ export const CROWNS = {
   }
 };
 /* Stamm: verjüngt, mit Wurzelanlauf. Höhe 1 = bis zur Spitze, die Kiefer trägt abgestorbene Aststummel unter der Krone */
+export const trunkRing = (seg, y, r, lobe) => list(seg, i => { const a = i / seg * TAU, q = r * (1 + lobe * (0.5 + 0.5 * Math.cos(a * 4 + 0.6))); return [Math.cos(a) * q + 0.05 * Math.sin(y * 0.9), y, Math.sin(a) * q + 0.05 * Math.cos(y * 0.7)]; });
 function trunk(b, h, r0, r1, seg, fine, hex) {
-  const ring = (y, r, lobe) => list(seg, i => { const a = i / seg * TAU, q = r * (1 + lobe * (0.5 + 0.5 * Math.cos(a * 4 + 0.6))); return [Math.cos(a) * q + 0.05 * Math.sin(y * 0.9), y, Math.sin(a) * q + 0.05 * Math.cos(y * 0.7)]; });
+  const ring = (y, r, lobe) => trunkRing(seg, y, r, lobe);
   b.round('y', 0, 0, 2); b.loft(fine ? [ring(-0.3, r0 * 1.25, 0.7), ring(0.05, r0 * 1.12, 0.45), ring(0.45, r0, 0.08), ring(h * 0.17, r0 * 0.84, 0), ring(h * 0.5, r0 * 0.56, 0), ring(h, r1, 0)] : [ring(-0.3, r0 * 1.15, 0), ring(h, r1, 0)], hex, false);
 }
 /* Unregelmäßiger Klumpen aus Ringen, danach oben mit Moos eingefärbt (moss) */
@@ -129,19 +130,22 @@ export const SCALE = { bark: 0.8, rock: 0.55, wood: 1.1, plank: 0.72 };   // Kac
 
 /* Anteil des Unterholzes je Qualitätsstufe und wie weit es gezeichnet wird (Abstand des Abschnitts zum Auto in m) */
 const LEVELS = [{ plants: 1, reach: 46, fine: 34 }, { plants: 0.6, reach: 38, fine: 22 }, { plants: 0.28, reach: 28, fine: -1 }];
-const ZONE = 40, STEM = { pine: { h: 9.2, r: 0.205, hex: 0x635648 }, spruce: { h: 8.2, r: 0.195, hex: 0x524940 }, birch: { h: 8.6, r: 0.19, hex: 0x9c978b } };
+export const STEM = { pine: { h: 9.2, r: 0.205, hex: 0x635648 }, spruce: { h: 8.2, r: 0.195, hex: 0x524940 }, birch: { h: 8.6, r: 0.19, hex: 0x9c978b } };
+const ZONE = 40;
 
 /* cast: Körper, die Schatten werfen dürfen (siehe setLevel in world.js) */
 export function createForest(THREE, scene, mats, cast) {
   const { hardHeight, groundHeight, scenery } = map, WX = map.zone;
-  const m = new THREE.Matrix4(), col = new THREE.Color(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), zones = new Map();
+  const m = new THREE.Matrix4(), col = new THREE.Color(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), zones = new Map(), cuts = new Map();
   /* Abschnitte: 40 m entlang z. Breite Karten teilen zusätzlich in x (map.zone), sonst liegt die Mitte dort immer beim Auto. */
   const key = o => `${Math.floor(o.x / WX)}|${Math.floor(o.z / ZONE)}`, wide = o => `${Math.floor(o.x / WX / 2)}|${Math.floor(o.z / ZONE / 2)}`;
   const zone = o => { const k = key(o); if (!zones.has(k)) zones.set(k, { mid: (Math.floor(o.z / ZONE) + 0.5) * ZONE, midX: WX < 1e6 ? (Math.floor(o.x / WX) + 0.5) * WX : null, swap: [], plants: [] }); return zones.get(k); };
   const stand = o => m.compose(P.set(o.x, hardHeight(o.x, o.z) + (o.dy || o.lift || 0), o.z), Q.setFromAxisAngle(UP, o.yaw), S.setScalar(o.s));
   const make = (geo, mat, items, { shadow = false, casts = false, place = stand, tint } = {}) => {
     const im = new THREE.InstancedMesh(geo, mat, items.length); items.forEach((o, i) => { im.setMatrixAt(i, place(o)); if (tint) col.setRGB(...tint(o)); else col.setScalar(o.tint || 1); im.setColorAt(i, col); });
-    im.receiveShadow = shadow; im.computeBoundingSphere(); scene.add(im); if (casts) cast.push(im); return im;
+    im.receiveShadow = shadow; im.computeBoundingSphere(); scene.add(im); if (casts) cast.push(im);
+    items.forEach((o, i) => { const c = cuts.get(o); if (!c) return; c.push({ im, i, was: im.instanceMatrix.array.slice(i * 16, i * 16 + 16), crown: place === stand }); if (!im.userData.wide) { im.userData.wide = true; im.boundingSphere.radius += 9; } });   // fällbarer Baum: Platz merken, Hülle bis zur Fallweite
+    return im;
   };
   const split = (items, by_ = key) => { const by = new Map(); for (const o of items) { const k = by_(o); if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by.values()]; };
   const leafy = f => { const b = new Build(); f(b); return b.geo(); };
@@ -167,7 +171,8 @@ export function createForest(THREE, scene, mats, cast) {
   const WHITE = rgb(0xc9c7bd), stemAt = o => { const k = STEM[o.kind]; return m.compose(P.set(o.x, hardHeight(o.x, o.z), o.z), Q.setFromAxisAngle(UP, o.yaw), S.set(o.s * k.r / 0.2, (o.s * k.h + o.lift) / 9, o.s * k.r / 0.2)); };
   const crowns = {}; for (const k in STEM) crowns[k] = [leafyCrown(b => CROWNS[k](b, true)), leafyCrown(b => CROWNS[k](b, false))];
   // Auf breiten Karten stehen die Bäume abseits der Wege in viermal so großen Abschnitten: sie wechseln ihre Form nie, das spart Zeichenaufrufe
-  const stock = (map.trees || trees)(), parts = WX < 1e6 ? [...split(stock.filter(o => o.near)), ...split(stock.filter(o => !o.near), wide)] : split(stock);
+  const stock = (map.trees || trees)(); for (const p of map.cuts || []) for (const o of p.trees) { stock.push(o); cuts.set(o, []); }
+  const parts = WX < 1e6 ? [...split(stock.filter(o => o.near)), ...split(stock.filter(o => !o.near), wide)] : split(stock);
   for (const part of parts) {
     const Z = zone(part[0]), near = part.filter(o => o.near), far = part.filter(o => !o.near);
     // Karten mit eigener Birkenrinde (mats.birch) bekommen für die Birken einen zweiten Satz Stämme
@@ -211,6 +216,15 @@ export function createForest(THREE, scene, mats, cast) {
   return {
     shapes: [...stems, ...Object.values(crowns).flat()],     // auch die gerade nicht gezeigten, zum Freigeben
     setLevel(level) { L = LEVELS[level]; last = NaN; for (const Z of zones.values()) for (const p of Z.plants) p.im.count = Math.ceil(p.n * L.plants); },
+    /* Fällbarer Baum o: Stamm und Krone sind je ein Platz in einer InstancedMesh des Waldes. Geändert werden nur diese 16 Zahlen, der übrige Wald bleibt unberührt.
+       stem = false blendet den Stamm aus, crown = Matrix der Krone (fallend, liegend), null = wie gewachsen */
+    pose(o, stem, crown) {
+      for (const c of cuts.get(o)) {
+        const a = c.im.instanceMatrix, at = c.i * 16; if (c.crown ? crown : !stem) { if (c.crown) a.array.set(crown.elements, at); else a.array.fill(0, at, at + 16); } else a.array.set(c.was, at);
+        a.needsUpdate = true;
+      }
+    },
+    stem: o => stemAt(o),                                    // Matrix des stehenden Stamms (gilt bis zum nächsten Aufruf)
     /* Tauscht nur Zeiger und Sichtbarkeit, und das erst, wenn das Auto 2 m weiter ist */
     update(p) {
       if (Math.abs(p[2] - last) < 2 && (WX > 1e6 || Math.abs(p[0] - lastX) < 2)) return; last = p[2]; lastX = p[0];
