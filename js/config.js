@@ -78,6 +78,22 @@ export const TRAILER = {
 export const LOW_RATIO = 2.5;
 export const G = 9.81;
 
+/* ---------- Selbst geschlagenes Holz: Fällen, Ablängen, Aufladen, Verkaufen (harvest.js). Unabhängig von CARGO und BASE ----------
+   Ein Baum gibt pieces Stämme. Verkauft wird je Stamm zum festen Preis, das Sägewerk (BASE.saw) schlägt denselben Anteil auf wie beim Holz-Bonus. */
+export const LUMBER = {
+  price: 24,          // Cr je Stamm. Zum Vergleich: eine Fuhre CARGO.heavy bringt 15 Cr je Stamm auf dem Forstweg, 19 Cr auf der Taiga
+  mass: 45,           // kg je Stamm, 2 m lang
+  pieces: 3,          // Stämme je Baum
+  fell: 2.6, cut: 1.2, load: 0.8,   // s – Säge halten zum Fällen und Ablängen, Hub beim Aufladen
+  reach: 13,          // m – so nah muss das Fahrzeug an den Stämmen stehen
+  /* Leerer Holzanhänger als eigene Wahl neben CARGO. mass, comH, sag gelten ohne Stamm, full bei maxLogs: dann ist er genau so schwer wie mit CARGO.heavy */
+  empty: { label: 'Leerer Anhänger', bonus: 0, info: 'Startet mit 0 Stämmen, für eigenes Holz', mass: 180, maxLogs: 12, comH: 0.5, sag: 0.04, full: { comH: 0.76, sag: 0.07 } },
+  /* Ladefläche je Auto: Schwerpunkt der Stämme zum Schwerpunkt des Autos (Höhe leer und voll, Länge). Ohne Eintrag hat das Auto keine */
+  bed: { ural: { maxLogs: 14, y: [0.56, 0.64], z: -1.72 } }
+};
+/* Eintrag zu einer gewählten Ladung: aus CARGO oder der leere Anhänger */
+export const cargoOf = key => key === 'empty' ? LUMBER.empty : Object.hasOwn(CARGO, key) ? CARGO[key] : CARGO.none;
+
 /* ---------- Rechenhelfer ---------- */
 export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -190,7 +206,9 @@ export const PAY = { start: 0, cp: [10, 10, 15, 15, 30, 15, 35], goal: 120, agai
 export const PAY_TAIGA = { start: 0, cp: [20, 30, 25, 45, 25, 45], goal: 230, again: 0.4, haul: 1.25 };
 export const PAYS = { forst: PAY, taiga: PAY_TAIGA };        // Karte → Auszahlung
 /* Bonus für die Ladung auf einer Karte. saw = Stufe des Sägewerks auf dem Hof (BASE.saw), ohne Angabe bleibt es beim Grundwert */
-export const cargoBonus = (pay, key, saw = 0) => Math.round(CARGO[key].bonus * (pay.haul || 1) * (1 + BASE.saw.stages[saw].bonus));
+/* Erlös für n selbst geschlagene Stämme { logs, wood, extra, sum }: Stückzahl × Stammpreis, dazu der Anteil des Sägewerks */
+export function woodSale(n, saw = 0) { const wood = n * LUMBER.price, extra = Math.round(wood * BASE.saw.stages[saw].bonus); return { logs: n, wood, extra, sum: wood + extra }; }
+export const cargoBonus = (pay, key, saw = 0) => Math.round(cargoOf(key).bonus * (pay.haul || 1) * (1 + BASE.saw.stages[saw].bonus));
 
 /* =====================================================================
    Eigener Hof: Ausbaustufen und Preise, unabhängig von SHOP und SHARED.
